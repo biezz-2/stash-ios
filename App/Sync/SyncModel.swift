@@ -1,0 +1,145 @@
+import Foundation
+import Observation
+import StashKit
+import UIKit
+
+/// Syncing, as the screens see it: the playlists the services have, which are picked, and how a sync is going.
+@MainActor @Observable
+final class SyncModel {
+    enum Phase: Equatable { case fetching, reading(name: String, done: Int, total: Int) }
+
+    private(set) var playlists: [Playlist] = []
+    /// Nil when no sync is running.
+    private(set) var phase: Phase?
+    /// How far along the sync is, 0 to 1.
+    private(set) var progress = 0.0
+    private(set) var lastSync: Date?
+    /// What the last sync couldn't do, for the line under the accounts.
+    private(set) var trouble: String?
+
+    @ObservationIgnored private let syncer: Syncer?
+    @ObservationIgnored private let accounts: Accounts
+    @ObservationIgnored private let client: (Service) -> (any MusicService)?
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var task: Task<Void, Never>?
+    /// Something was picked while a sync was running: look once more when it ends.
+    @ObservationIgnored private var pickedMeanwhile = false
+
+    init(folder: URL, accounts: Accounts, defaults: UserDefaults = .standard, client: ((Service) -> (any MusicService)?)? = nil) {
+        self.accounts = accounts
+        self.defaults = defaults
+        self.client = client ?? { accounts.client($0) }
+        syncer = try? Syncer(path: folder.appending(path: "library.db").path(percentEncoded: false))
+        lastSync = defaults.object(forKey: "lastSync") as? Date
+    }
+
+    var isSyncing: Bool { phase != nil }
+    var picked: [Playlist] { playlists.filter(\.isOn) }
+    func playlists(of service: Service) -> [Playlist] { playlists.filter { $0.service == service.rawValue } }
+
+    func load() async {
+        guard let syncer else { return trouble = "Your library couldn't be opened." }
+        do {
+            let found = try await syncer.playlists()
+            if found != playlists { playlists = found }
+        } catch { trouble = "Your playlists couldn't be read. \(error)" }
+    }
+
+    func songs(in playlist: Int64) async -> [SyncedSong] { (try? await syncer?.songs(in: playlist)) ?? [] }
+
+    func start() { run(onlyPicked: false) }
+    func stop() { task?.cancel() }
+
+    /// Picks playlists to keep on this phone, or lets them go. The songs of one that's new are read right away.
+    func pick(_ ids: [Int64], _ on: Bool) async {
+        guard let syncer else { return }
+        do { try await syncer.setOn(ids, on) } catch { trouble = "That couldn't be saved. \(error)" }
+        await load()
+        guard on, picked.contains(where: { $0.syncedAt == nil }) else { return }
+        if isSyncing { pickedMeanwhile = true } else { run(onlyPicked: true) }
+    }
+
+    /// Waits for the sync that's running, if any.
+    func finish() async { await task?.value }
+
+    private func run(onlyPicked: Bool) {
+        guard phase == nil, let syncer else { return }
+        let services = Service.allCases.compactMap { s in client(s).map { (s, $0) } }
+        guard !services.isEmpty else { return }
+        phase = .fetching
+        progress = 0
+        pickedMeanwhile = false
+        task = Task {
+            // Half a minute or so to finish in when the app is left.
+            let background = UIApplication.shared.beginBackgroundTask { [weak self] in self?.stop() }
+            var reports: [(Service, SyncReport)] = [], stopped = false
+            do {
+                for (n, (service, client)) in services.enumerated() {
+                    let step: @Sendable (Syncer.Progress) async -> Void = { [weak self] p in await self?.show(p, service: n, of: services.count) }
+                    let report = onlyPicked ? try await syncer.readNew(client, named: service.rawValue, progress: step)
+                        : try await syncer.sync(client, named: service.rawValue, progress: step)
+                    reports.append((service, report))
+                }
+            } catch is CancellationError { stopped = true } catch {
+                trouble = "The sync couldn't be saved on this phone. \(error)"
+                stopped = true
+            }
+            await load()
+            if !stopped {
+                trouble = Self.describe(reports)
+                // One that reached nobody isn't a sync.
+                if !onlyPicked, reports.contains(where: { $0.1.problem == nil && !$0.1.isOffline }) {
+                    lastSync = Date()
+                    defaults.set(lastSync, forKey: "lastSync")
+                }
+                if reports.contains(where: { $0.1.problem == .signedOut }) { await accounts.check() }
+            }
+            phase = nil
+            UIApplication.shared.endBackgroundTask(background)
+            if pickedMeanwhile, !stopped { run(onlyPicked: true) }
+        }
+    }
+
+    private func show(_ p: Syncer.Progress, service n: Int, of count: Int) async {
+        var part = 0.0
+        switch p {
+        case .listing: phase = .fetching
+        case .reading(let name, let done, let total):
+            phase = .reading(name: name, done: done, total: total)
+            // The list is a tenth of the way.
+            part = 0.1 + 0.9 * Double(done) / Double(max(total, 1))
+        }
+        progress = max(progress, (Double(n) + part) / Double(count))
+        await load()
+    }
+
+    static func describe(_ reports: [(Service, SyncReport)]) -> String? {
+        if reports.contains(where: { $0.1.isOffline }) { return "The sync couldn't finish: check your connection and try again." }
+        let lines = reports.compactMap { service, report -> String? in
+            switch report.problem {
+            case .signedOut: return "\(service.name) didn't accept the sign-in."
+            case .refused(429): return "\(service.name) asked Stash to slow down. Try again in a while."
+            case .refused, .unreadable: return "\(service.name) couldn't be read this time. Try again in a while."
+            case nil: break
+            }
+            guard !report.troubled.isEmpty else { return nil }
+            let names = report.troubled.prefix(3).joined(separator: ", "), more = report.troubled.count - 3
+            return "\(service.name): couldn't read all of \(names)\(more > 0 ? " and \(more) more" : ""). Nothing was removed."
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+}
+
+/// "12 songs", "1 mix".
+func counted(_ n: Int, _ one: String, _ many: String) -> String { "\(n.formatted()) \(n == 1 ? one : many)" }
+
+extension Playlist {
+    /// "120 songs", or that they haven't been read when the service didn't say.
+    var songsLine: String { syncedAt == nil && count == 0 ? "Songs not read yet" : counted(count, "song", "songs") }
+
+    /// "120 songs · 80 on this phone".
+    var keptLine: String {
+        if onPhone == 0 { return songsLine }
+        return onPhone == count ? "\(songsLine) · on this phone" : "\(songsLine) · \(onPhone.formatted()) on this phone"
+    }
+}

@@ -12,7 +12,7 @@ The Android app, rebuilt in Swift: the same screens, names and look. Each screen
 2. **Library and playback (done).** The database, importing audio files, Library, the mini player, Now Playing, the queue, shuffle,
    the lock screen, background audio. Useful alone, and it proves the audio engine before anything depends on it.
 3. **Connect (built).** Spotify and YouTube Music sign-in, logins in the Keychain. *Still to prove: a real sign-in, which needs a real account.*
-4. **Sync.** Playlists, mixes and liked songs; the Sync tab.
+4. **Sync (in progress).** Playlists, mixes and liked songs; the Sync tab. *Left: Auto-sync, the history, stacking mixes.*
 5. **Download.** Matching, the lossless sources and YouTube, tagging, offline play.
 6. **Search and Home.**
 
@@ -21,5 +21,7 @@ The Android app, rebuilt in Swift: the same screens, names and look. Each screen
 - **No yt-dlp.** Android runs it through Python; iOS doesn't allow running another program. YouTube audio needs a Swift path.
 - **Background work is rationed.** iOS decides when a sync may run; downloads must use background URL sessions.
 - **FLAC plays natively; Opus and WebM don't** without a bundled decoder.
+- **Only what you keep.** There is no streaming yet, so a playlist shows in Library once it is saved, and the rest stay on the
+  account's page in the Sync tab (Android's Download mode). Android's "in your library" check comes with streaming.
 - **Installing.** An unsigned build must be signed by a sideloading tool, or with an Apple Developer account. The App Store
   would probably refuse the YouTube and Tidal parts.

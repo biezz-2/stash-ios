@@ -21,6 +21,7 @@ struct LibraryPage: View {
     let openTab: (StashTab) -> Void
     @Environment(Library.self) private var library
     @Environment(Player.self) private var player
+    @Environment(SyncModel.self) private var sync
     @Environment(\.palette) private var palette
     @Environment(\.album) private var album
     @AppStorage("library.sort") private var sort = SongSort.recentlyAdded
@@ -31,6 +32,7 @@ struct LibraryPage: View {
     /// Nil until they've been worked out the first time.
     @State private var lists: Lists?
     @State private var opened: SongGroup?
+    @State private var openedPlaylist: Playlist?
     @FocusState private var typing: Bool
 
     /// Worked out when the songs, the search or the order change, not each time the page is drawn.
@@ -77,6 +79,13 @@ struct LibraryPage: View {
             }
         }
         .navigationDestination(item: $opened) { GroupPage(group: $0) }
+        .navigationDestination(item: $openedPlaylist) { PlaylistPage(playlist: $0) }
+        .task {
+            await sync.load()
+            #if DEBUG
+            if let name = UserDefaults.standard.string(forKey: "playlist") { openedPlaylist = sync.picked.first { $0.name == name } }
+            #endif
+        }
     }
 
     private var actions: some View {
@@ -185,9 +194,19 @@ struct LibraryPage: View {
             if lists.liked.isEmpty { nothing("No liked songs yet", "Songs you like show up here.") } else {
                 List { songRows(lists.liked) }.stashList()
             }
-        case .playlists: nothing("No playlists yet", "Playlists you sync show up here.")
+        case .playlists: playlists
         case .artists: groups(lists.artists, none: "No artists yet")
         case .albums: groups(lists.albums, none: "No albums yet")
+        }
+    }
+
+    /// The playlists kept on this phone. The others are on the Sync tab.
+    @ViewBuilder private var playlists: some View {
+        let shown = sync.picked.filter { query.isEmpty || $0.name.localizedStandardContains(query) }
+        if shown.isEmpty {
+            if query.isEmpty { nothing("No playlists yet", "Playlists you save from the Sync tab show up here.") } else { empty }
+        } else {
+            List(shown) { playlist in Button { openedPlaylist = playlist } label: { PlaylistText(playlist: playlist) }.songRow() }.stashList()
         }
     }
 

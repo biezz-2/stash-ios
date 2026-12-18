@@ -6,16 +6,19 @@ struct StashApp: App {
     @State private var library: Library
     @State private var player: Player
     @State private var accounts: Accounts
+    @State private var sync: SyncModel
 
     init() {
         let library = Library()
         _library = State(initialValue: library)
         _player = State(initialValue: Player(library: library))
         #if DEBUG
-        _accounts = State(initialValue: DebugLaunch.accounts() ?? Accounts())
+        let accounts = DebugLaunch.accounts() ?? Accounts(), client = DebugLaunch.client()
         #else
-        _accounts = State(initialValue: Accounts())
+        let accounts = Accounts(), client: ((Service) -> (any MusicService)?)? = nil
         #endif
+        _accounts = State(initialValue: accounts)
+        _sync = State(initialValue: SyncModel(folder: library.folder, accounts: accounts, client: client))
     }
 
     var body: some Scene {
@@ -26,8 +29,9 @@ struct StashApp: App {
                 .environment(library)
                 .environment(player)
                 .environment(accounts)
+                .environment(sync)
                 #if DEBUG
-                .task { await DebugLaunch.run(library, player) }
+                .task { await DebugLaunch.run(library, player, sync) }
                 #endif
         }
     }
@@ -37,12 +41,12 @@ struct StashApp: App {
 /// What the screenshots need: `-demo YES` imports the files in Documents/Demo and plays one from partway in.
 @MainActor
 enum DebugLaunch {
-    /// `-accounts YES`: one account connected and one expired, without asking either service.
+    /// `-accounts YES`: one account connected and one expired (both connected with `-connected YES`), without asking either service.
     static func accounts() -> Accounts? {
         guard UserDefaults.standard.bool(forKey: "accounts") else { return nil }
         struct Pretend: SignInStore {
             func read(_ name: String) -> Data? {
-                Data(#"{"secret":"x","profile":{"id":"demo","name":"Demo"},"expired":\#(name == "youtubeMusic")}"#.utf8)
+                Data(#"{"secret":"x","profile":{"id":"demo","name":"Demo"},"expired":\#(name == "youtubeMusic" && !UserDefaults.standard.bool(forKey: "connected"))}"#.utf8)
             }
             func save(_ data: Data, as name: String) {}
             func remove(_ name: String) {}
@@ -50,7 +54,23 @@ enum DebugLaunch {
         return Accounts(store: Pretend()) { _, _ in AccountProfile(id: "demo", name: "Demo") }
     }
 
-    static func run(_ library: Library, _ player: Player) async {
+    /// `-pretend YES`: a made-up library behind both accounts. `-pretend slow` stays in the middle of a sync, `-pretend waits` before one.
+    private static var pretend: String? { UserDefaults.standard.string(forKey: "pretend") }
+
+    static func client() -> ((Service) -> (any MusicService)?)? {
+        guard let how = pretend else { return nil }
+        return { PretendService(service: $0, isSlow: how == "slow") }
+    }
+
+    private static func pretendSync(_ sync: SyncModel) async {
+        guard let how = pretend, how != "waits" else { return }
+        sync.start()
+        if how == "slow" { try? await Task.sleep(for: .seconds(1)) } else { await sync.finish() }
+        if sync.picked.isEmpty { await sync.pick(sync.playlists(of: .spotify).filter { $0.kind == .playlist }.prefix(3).map(\.id), true) }
+    }
+
+    static func run(_ library: Library, _ player: Player, _ sync: SyncModel) async {
+        await pretendSync(sync)
         guard UserDefaults.standard.bool(forKey: "demo") else { return }
         let files = (try? FileManager.default.contentsOfDirectory(at: .documentsDirectory.appending(path: "Demo"), includingPropertiesForKeys: nil)) ?? []
         if library.tracks.isEmpty {

@@ -26,6 +26,13 @@ shot() { # <name> <seconds to wait> <launch arguments...>
 
 xcrun simctl ui "$PHONE" appearance dark
 shot dark-library-empty 4 -tab library
+shot dark-sync-first 4 -tab sync
+shot dark-sync-ready 4 -tab sync -accounts YES -connected YES -pretend waits
+shot dark-sync-running 8 -tab sync -accounts YES -connected YES -pretend slow
+shot dark-sync 8 -tab sync -accounts YES -connected YES -pretend YES
+shot dark-sync-choose 6 -tab sync -accounts YES -connected YES -pretend YES -choose spotify
+shot dark-playlists 5 -tab library -chip playlists
+shot dark-playlist 5 -tab library -chip playlists -playlist 'Night Drive'
 DATA=$(xcrun simctl get_app_container "$PHONE" $ID data)
 mkdir -p "$DATA/Documents/Demo" && cp "$HERE"/demo/* "$DATA/Documents/Demo/"
 shot dark-library 12 -tab library -demo YES
@@ -44,5 +51,7 @@ shot light-library 5 -tab library -demo YES
 shot light-player 5 -tab library -demo YES -sheet player
 shot light-settings 5 -tab settings -demo YES
 shot light-accounts 5 -tab settings -page accounts -demo YES -accounts YES
+shot light-sync-expired 5 -tab sync -accounts YES
+shot light-sync-choose 5 -tab sync -accounts YES -choose spotify
 shot light-after-restart 5 -tab library
 ls -l "$OUT"
