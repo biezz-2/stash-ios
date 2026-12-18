@@ -58,10 +58,7 @@ public actor YouTubeMusicClient: MusicService {
         let more = next.map { "&ctoken=\($0)&continuation=\($0)&type=next" } ?? ""
         guard let url = URL(string: "https://music.youtube.com/youtubei/v1/\(action)?prettyPrint=false\(more)") else { throw ServiceProblem.unreadable }
         let date = now()
-        let day = DateFormatter()
-        day.locale = Locale(identifier: "en_US_POSIX")
-        day.dateFormat = "yyyyMMdd"
-        let version = "1.\(day.string(from: date)).01.00"
+        let version = Self.webVersion(at: date)
         var client: [String: Any] = ["clientName": "WEB_REMIX", "clientVersion": version, "hl": "en", "gl": "US"]
         if let visitor { client["visitorData"] = visitor }
         var body = fields
@@ -84,6 +81,14 @@ public actor YouTubeMusicClient: MusicService {
         guard let json = JSON(data) else { throw ServiceProblem.unreadable }
         if visitor == nil { visitor = json["responseContext"]?["visitorData"]?.text }
         return json
+    }
+
+    /// The web app's version is the day it was built: today's, as a fresh page would say.
+    static func webVersion(at date: Date) -> String {
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "yyyyMMdd"
+        return "1.\(day.string(from: date)).01.00"
     }
 
     /// YouTube writes a text as `simpleText` or as `runs`.

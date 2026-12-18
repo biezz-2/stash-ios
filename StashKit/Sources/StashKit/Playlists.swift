@@ -48,16 +48,13 @@ extension LibraryStore {
         try db.query("""
             SELECT s.id, s.service, s.ref, s.title, s.artists, s.album, s.art_url, s.duration_ms, s.explicit, s.added_at, s.track_id
             FROM playlist_songs p JOIN songs s ON s.id = p.song_id WHERE p.playlist_id = ? ORDER BY p.position
-            """, [.int(playlist)]) { r in
-            let artists = (r.text(4) ?? "").components(separatedBy: Self.artistMark).filter { !$0.isEmpty }
-            let song = RemoteTrack(id: r.text(2) ?? "", title: r.text(3) ?? "", artists: artists, album: r.text(5) ?? "", artURL: r.text(6),
-                                   durationMs: Int(r.int(7)), explicit: r.real(8).map { $0 == 1 }, addedAt: r.real(9).map(Date.init(timeIntervalSince1970:)))
-            return SyncedSong(id: r.int(0), service: r.text(1) ?? "", song: song, trackID: r.real(10).map { Int64($0) })
-        }
+            """, [.int(playlist)]) { Self.syncedSong($0) }
     }
 
+    /// Switched on again, its songs that failed or were taken off the phone are wanted again.
     public func setOn(_ playlist: Int64, _ on: Bool) throws {
         try db.run("UPDATE playlists SET is_on = ? WHERE id = ?", [.int(on ? 1 : 0), .int(playlist)])
+        if on { try db.run("DELETE FROM left_out WHERE song_id IN (SELECT song_id FROM playlist_songs WHERE playlist_id = ?)", [.int(playlist)]) }
     }
 
     // MARK: What a sync brings

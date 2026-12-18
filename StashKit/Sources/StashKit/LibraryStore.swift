@@ -40,6 +40,7 @@ public final class LibraryStore {
                 new_songs INTEGER NOT NULL, playlists INTEGER NOT NULL, detail TEXT)
             """,
         ],
+        downloadsSchema,
     ]
 
     let db: Database
@@ -93,5 +94,11 @@ public final class LibraryStore {
 
     public func countPlay(_ id: Int64) throws { try db.run("UPDATE tracks SET play_count = play_count + 1 WHERE id = ?", [.int(id)]) }
 
-    public func remove(_ id: Int64) throws { try db.run("DELETE FROM tracks WHERE id = ?", [.int(id)]) }
+    /// A synced song whose file this was stays off the phone until it is asked for again: its playlist doesn't download it back.
+    public func remove(_ id: Int64) throws {
+        try db.transaction {
+            for song in try db.query("SELECT id FROM songs WHERE track_id = ?", [.int(id)], { $0.int(0) }) { try leaveOut(song, because: nil, at: Date()) }
+            try db.run("DELETE FROM tracks WHERE id = ?", [.int(id)])
+        }
+    }
 }
