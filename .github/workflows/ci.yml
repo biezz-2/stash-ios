@@ -36,6 +36,7 @@ jobs:
       - run: brew install xcodegen
       - run: xcodegen generate
       - name: Build for the simulator, with the tests
+        id: build
         run: |
           set -o pipefail
           xcodebuild -project Stash.xcodeproj -scheme Stash -configuration Debug -sdk iphonesimulator \
@@ -47,10 +48,10 @@ jobs:
           xcodebuild -project Stash.xcodeproj -scheme Stash -configuration Debug -destination "id=$PHONE" -derivedDataPath build \
             ARCHS=arm64 CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO test-without-building | grep -E "error:|Test Case|Executed|TEST|crash" | tail -60
       - name: Screenshots
-        if: success() || failure()
+        if: always() && steps.build.outcome == 'success'
         run: bash scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/Stash.app shots
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.build.outcome == 'success'
         with:
           name: screenshots
           path: shots

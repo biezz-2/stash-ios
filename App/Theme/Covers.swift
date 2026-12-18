@@ -35,9 +35,17 @@ final class Covers: @unchecked Sendable {
             return true
         }
         guard drawn else { return nil }
-        return CoverPalette(pixels: stride(from: 0, to: bytes.count, by: 4).map { i in
-            UInt32(bytes[i + 3]) << 24 | UInt32(bytes[i]) << 16 | UInt32(bytes[i + 1]) << 8 | UInt32(bytes[i + 2])
-        })
+        var pixels: [UInt32] = []
+        pixels.reserveCapacity(1024)
+        for i in stride(from: 0, to: bytes.count, by: 4) {
+            let red = UInt32(bytes[i]), green = UInt32(bytes[i + 1]), blue = UInt32(bytes[i + 2]), alpha = UInt32(bytes[i + 3])
+            var pixel = alpha << 24
+            pixel |= red << 16
+            pixel |= green << 8
+            pixel |= blue
+            pixels.append(pixel)
+        }
+        return CoverPalette(pixels: pixels)
     }
 }
 
@@ -50,11 +58,17 @@ struct Cover: View {
     @Environment(\.displayScale) private var scale
     @State private var loaded: (name: String, image: UIImage)?
 
+    private func image(_ pixels: Int) -> UIImage? {
+        guard let name else { return nil }
+        if let loaded, loaded.name == name { return loaded.image }
+        return Covers.shared.remembered(name, side: pixels)
+    }
+
     var body: some View {
         let pixels = Int(side * scale)
         ZStack {
             Color(palette.elevated)
-            if let image = name.flatMap({ n in loaded.flatMap { $0.name == n ? $0.image : nil } ?? Covers.shared.remembered(n, side: pixels) }) {
+            if let image = image(pixels) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Image(systemName: "music.note").font(.system(size: side * 0.4)).foregroundStyle(Color(palette.textTertiary))
