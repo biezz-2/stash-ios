@@ -1,26 +1,41 @@
 #!/bin/bash
-# Installs the app in an iPhone simulator and photographs each tab in dark and light: screenshots.sh <Stash.app> <folder>
+# Installs the app in an iPhone simulator and photographs its screens: screenshots.sh <Stash.app> <folder>
 set -euo pipefail
 APP=$1; OUT=$2; ID=app.stashfm.ios
+HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$OUT"
 PHONE=$(xcrun simctl list devices available | grep -E '^ +iPhone' | head -1 | grep -oE '[0-9A-F-]{36}')
 xcrun simctl list devices available | grep "$PHONE"
 xcrun simctl bootstatus "$PHONE" -b > /dev/null
+xcrun simctl uninstall "$PHONE" $ID
 xcrun simctl install "$PHONE" "$APP"
-for look in dark light; do
-  xcrun simctl ui "$PHONE" appearance $look
-  for tab in home library search sync settings; do
-    xcrun simctl launch --terminate-running-process "$PHONE" $ID -tab $tab > /dev/null
-    sleep 4
-    # Still running after four seconds, or it crashed.
-    # (Read whole first: grep -q closing the pipe early fails the pipeline under pipefail.)
-    xcrun simctl io "$PHONE" screenshot "$OUT/$look-$tab.png" 2> /dev/null
-    running=$(xcrun simctl spawn "$PHONE" launchctl list)
-    if [[ "$running" != *"$ID"* ]]; then
-      echo "::error::Stash is not running on $tab ($look)"
-      cp ~/Library/Logs/DiagnosticReports/Stash* "$OUT/" 2> /dev/null || true
-      exit 1
-    fi
-  done
-done
+
+shot() { # <name> <seconds to wait> <launch arguments...>
+  local name=$1 wait=$2; shift 2
+  xcrun simctl launch --terminate-running-process "$PHONE" $ID "$@" > /dev/null
+  sleep "$wait"
+  xcrun simctl io "$PHONE" screenshot "$OUT/$name.png" 2> /dev/null
+  # Still running, or it crashed. (Read whole first: grep -q closing the pipe early fails the pipeline under pipefail.)
+  local running; running=$(xcrun simctl spawn "$PHONE" launchctl list)
+  if [[ "$running" != *"$ID"* ]]; then
+    echo "::error::Stash is not running on $name"
+    cp ~/Library/Logs/DiagnosticReports/Stash* "$OUT/" 2> /dev/null || true
+    exit 1
+  fi
+}
+
+xcrun simctl ui "$PHONE" appearance dark
+shot dark-library-empty 4 -tab library
+DATA=$(xcrun simctl get_app_container "$PHONE" $ID data)
+mkdir -p "$DATA/Documents/Demo" && cp "$HERE"/demo/* "$DATA/Documents/Demo/"
+shot dark-library 12 -tab library -demo YES
+shot dark-player 5 -tab library -demo YES -sheet player
+shot dark-queue 5 -tab library -demo YES -sheet queue
+shot dark-artists 5 -tab library -demo YES -chip artists
+shot dark-liked 5 -tab library -demo YES -chip liked
+shot dark-home 5 -tab home -demo YES
+xcrun simctl ui "$PHONE" appearance light
+shot light-library 5 -tab library -demo YES
+shot light-player 5 -tab library -demo YES -sheet player
+shot light-settings 5 -tab settings -demo YES
 ls -l "$OUT"

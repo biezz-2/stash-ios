@@ -1,0 +1,128 @@
+import StashKit
+import XCTest
+@testable import Stash
+
+/// Real files through the real import and the real audio engine, in the simulator.
+@MainActor
+final class PlaybackTests: XCTestCase {
+    private var folder: URL!
+    private var library: Library!
+    private var player: Player!
+
+    override func setUp() async throws {
+        folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        library = Library(folder: folder)
+        player = Player(library: library)
+    }
+
+    override func tearDown() async throws {
+        player.pause()
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func fixture(_ name: String) throws -> URL {
+        try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: nil), name)
+    }
+
+    private func wait(_ seconds: Double = 6, for what: String, _ met: () -> Bool) async throws {
+        let end = Date().addingTimeInterval(seconds)
+        while !met() {
+            guard Date() < end else { return XCTFail("Waited \(seconds) s for: \(what)") }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    private func song(_ title: String) throws -> Track { try XCTUnwrap(library.tracks.first { $0.title == title }, title) }
+
+    func testImportReadsTagsFromEveryFormat() async throws {
+        let names = ["tagged.flac", "tagged.mp3", "tagged.m4a", "Someone - Untagged.wav"]
+        await library.add(try names.map(fixture) + [try fixture("broken.mp3")])
+        XCTAssertEqual(library.tracks.count, 4)
+        XCTAssertEqual(library.message, "Added 4 songs · 1 couldn't be read")
+        for (title, format) in [("Flac Song", "FLAC"), ("MP3 Song", "MP3"), ("ALAC Song", "ALAC")] {
+            let t = try song(title)
+            XCTAssertEqual(t.artist, "Test Artist"); XCTAssertEqual(t.album, "Test Album"); XCTAssertEqual(t.format, format)
+            XCTAssertEqual(Double(t.durationMs), 2000, accuracy: 120, title)
+            let art = try XCTUnwrap(t.artName, "\(title) has no cover")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appending(path: "Covers/\(art)").path(percentEncoded: false)))
+        }
+        XCTAssertEqual(try song("Untagged").artist, "Someone")
+
+        await library.add([try fixture("tagged.flac")])
+        XCTAssertEqual(library.message, "Added 0 songs · 1 already here")
+        let kept = try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "Music").path(percentEncoded: false))
+        XCTAssertEqual(kept.count, 4, "skipped and broken files are cleaned up")
+        XCTAssertEqual(Library(folder: folder).tracks.count, 4, "still there after a restart")
+    }
+
+    func testPlaysThroughTheQueueAcrossFormatsAndStopsAtTheEnd() async throws {
+        await library.add(try ["tagged.flac", "tagged.m4a", "Someone - Untagged.wav"].map(fixture))
+        let list = [try song("Flac Song"), try song("ALAC Song"), try song("Untagged")]
+        player.play(list)
+        XCTAssertTrue(player.isPlaying, library.message ?? "")
+        try await wait(for: "the position to move") { player.position > 0.3 }
+        // Same format: handed over. Another sample rate: loaded at the change.
+        try await wait(for: "the second song") { player.current?.title == "ALAC Song" && player.position > 0.1 }
+        XCTAssertLessThan(player.position, 1.5, "the second song's clock starts at its own beginning")
+        try await wait(for: "the third song") { player.current?.title == "Untagged" && player.position > 0.1 }
+        try await wait(for: "the end") { !player.isPlaying }
+        XCTAssertEqual(player.position, 0)
+        XCTAssertEqual(try song("Flac Song").playCount, 1)
+        XCTAssertEqual(try song("Untagged").playCount, 1)
+    }
+
+    func testPauseSeekAndSkip() async throws {
+        await library.add(try ["tagged.flac", "tagged.mp3"].map(fixture))
+        player.play([try song("Flac Song"), try song("MP3 Song")])
+        try await wait(for: "sound") { player.position > 0.2 }
+        player.pause()
+        let paused = player.position
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(player.position, paused, "paused stays put")
+        player.seek(to: 1.2)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.position, 1.2, accuracy: 0.01)
+        player.resume()
+        try await wait(for: "playing on from 1.2") { player.position > 1.4 }
+        player.next()
+        XCTAssertEqual(player.current?.title, "MP3 Song")
+        XCTAssertTrue(player.isPlaying)
+        player.previous()
+        XCTAssertEqual(player.current?.title, "Flac Song")
+        XCTAssertEqual(try song("Flac Song").playCount, 0, "a skipped song isn't a play")
+    }
+
+    func testQueueChangedAfterTheNextSongWasHandedOver() async throws {
+        await library.add(try ["tagged.flac", "tagged.m4a", "tagged.mp3"].map(fixture))
+        player.play([try song("Flac Song"), try song("ALAC Song")])
+        try await wait(for: "sound") { player.position > 0.6 }
+        player.playNext(try song("MP3 Song"))
+        try await wait(for: "the song put next") { player.current?.title != "Flac Song" }
+        XCTAssertEqual(player.current?.title, "MP3 Song")
+    }
+
+    func testDeletingThePlayingSongPlaysTheNext() async throws {
+        await library.add(try ["tagged.flac", "tagged.mp3"].map(fixture))
+        let first = try song("Flac Song")
+        player.play([first, try song("MP3 Song")])
+        player.forget(first)
+        library.delete(first)
+        XCTAssertEqual(player.current?.title, "MP3 Song")
+        XCTAssertEqual(player.queue.entries.count, 1)
+        XCTAssertTrue(player.isPlaying)
+        player.forget(try song("MP3 Song"))
+        XCTAssertNil(player.current)
+        XCTAssertFalse(player.isPlaying)
+    }
+
+    func testAMissingFileIsPassedOver() async throws {
+        await library.add(try ["tagged.flac", "tagged.mp3"].map(fixture))
+        let first = try song("Flac Song")
+        try FileManager.default.removeItem(at: library.fileURL(first))
+        player.play([first, try song("MP3 Song")])
+        XCTAssertEqual(player.current?.title, "MP3 Song")
+        XCTAssertEqual(library.message, "Couldn't play Flac Song")
+        player.play([first])
+        XCTAssertFalse(player.isPlaying)
+    }
+}

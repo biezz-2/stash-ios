@@ -1,0 +1,278 @@
+import StashKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Android's LibraryScreen: the actions, the five chips, then the list.
+struct LibraryPage: View {
+    enum Chip: String, CaseIterable, Identifiable {
+        case songs, liked, playlists, artists, albums
+        var id: Self { self }
+        var title: LocalizedStringKey {
+            switch self {
+            case .songs: "Songs"
+            case .liked: "Liked"
+            case .playlists: "Playlists"
+            case .artists: "Artists"
+            case .albums: "Albums"
+            }
+        }
+    }
+
+    let openTab: (StashTab) -> Void
+    @Environment(Library.self) private var library
+    @Environment(Player.self) private var player
+    @Environment(\.palette) private var palette
+    @Environment(\.album) private var album
+    @AppStorage("library.sort") private var sort = SongSort.recentlyAdded
+    @State private var chip = UserDefaults.standard.string(forKey: "chip").flatMap(Chip.init) ?? .songs
+    @State private var searching = false
+    @State private var query = ""
+    @State private var picking = false
+    @State private var lists = Lists()
+    @FocusState private var typing: Bool
+
+    /// Worked out when the songs, the search or the order change, not each time the page is drawn.
+    private struct Lists {
+        var songs: [Track] = [], liked: [Track] = [], recent: [Track] = []
+        var artists: [SongGroup] = [], albums: [SongGroup] = []
+
+        init() {}
+        init(_ want: Wanted) {
+            let found = want.tracks.matching(want.query)
+            songs = found.sorted(by: want.sort)
+            liked = found.filter(\.isLiked).sorted { ($0.likedAt ?? .distantPast) > ($1.likedAt ?? .distantPast) }
+            recent = want.query.isEmpty ? Array(want.tracks.prefix(12)) : []
+            artists = found.byArtist()
+            albums = found.byAlbum()
+        }
+    }
+
+    private struct Wanted: Equatable { let tracks: [Track]; let query: String; let sort: SongSort }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            actions
+            if let importing = library.importing { progress(importing.done, of: importing.total) }
+            if searching { searchBar }
+            chips
+            list
+        }
+        .onChange(of: Wanted(tracks: library.tracks, query: query, sort: sort), initial: true) { _, want in lists = Lists(want) }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): Task { await library.add(urls) }
+            case .failure(let error): library.message = error.localizedDescription
+            }
+        }
+        .navigationDestination(for: SongGroup.self) { GroupPage(group: $0) }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 0) {
+            Spacer()
+            IconButton("shuffle", "Shuffle", size: 19) { player.shuffle(chip == .liked ? lists.liked : lists.songs) }
+                .foregroundStyle(album.accent)
+                .disabled(library.tracks.isEmpty)
+            IconButton("plus", "Import audio files", size: 21) { picking = true }
+                .disabled(library.importing != nil)
+            IconButton("magnifyingglass", "Search library", size: 19) {
+                // Closing the search clears it, so the list is never narrowed by something out of sight.
+                if searching { query = "" }
+                searching.toggle()
+                typing = searching
+            }
+            Menu {
+                Picker("Sort", selection: $sort) {
+                    Text("Recently added").tag(SongSort.recentlyAdded)
+                    Text("Title").tag(SongSort.title)
+                    Text("Artist").tag(SongSort.artist)
+                    Text("Album").tag(SongSort.album)
+                    Text("Most played").tag(SongSort.mostPlayed)
+                    Text("Duration").tag(SongSort.duration)
+                }
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 19, weight: .medium))
+                    .frame(width: 48, height: 48)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Sort")
+        }
+        .foregroundStyle(Color(palette.text))
+        .padding(.trailing, 8)
+        .padding(.top, 8)
+    }
+
+    private func progress(_ done: Int, of total: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Importing \(done + 1) of \(total)").stashFont(.bodySmall).foregroundStyle(Color(palette.textSecondary))
+            ProgressView(value: Double(done), total: Double(total)).tint(album.accent)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Color(palette.textTertiary)).accessibilityHidden(true)
+            TextField("", text: $query, prompt: Text("Search library...").foregroundStyle(Color(palette.textTertiary)))
+                .stashFont(.body)
+                .focused($typing)
+                .autocorrectionDisabled()
+                .submitLabel(.done)
+                .accessibilityLabel("Search library")
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark").frame(width: 32, height: 32) }
+                    .foregroundStyle(Color(palette.textTertiary))
+                    .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 52)
+        .background(Color(palette.glass), in: RoundedRectangle(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Color(palette.glassBorder)) }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 4)
+    }
+
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                ForEach(Chip.allCases) { c in
+                    Button { chip = c } label: { chipLabel(c, lit: c == chip) }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(c == chip ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+
+    private func chipLabel(_ c: Chip, lit: Bool) -> some View {
+        Text(c.title)
+            .font(.custom("Inter-SemiBold", size: 12.65, relativeTo: .caption))
+            .foregroundStyle(lit ? album.onAccent : Color(palette.textSecondary))
+            .padding(.horizontal, 15)
+            .padding(.vertical, 8)
+            .background(lit ? album.accent : Color(palette.elevated), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var list: some View {
+        switch chip {
+        case .songs:
+            if lists.songs.isEmpty { empty } else {
+                List {
+                    if !lists.recent.isEmpty { recentRail }
+                    songRows(lists.songs)
+                }
+                .stashList()
+            }
+        case .liked:
+            if lists.liked.isEmpty { nothing("No liked songs yet", "Songs you like show up here.") } else {
+                List { songRows(lists.liked) }.stashList()
+            }
+        case .playlists: nothing("No playlists yet", "Playlists you sync show up here.")
+        case .artists: groups(lists.artists, none: "No artists yet")
+        case .albums: groups(lists.albums, none: "No albums yet")
+        }
+    }
+
+    @ViewBuilder private func groups(_ groups: [SongGroup], none: LocalizedStringKey) -> some View {
+        if groups.isEmpty { nothing(none, "They come from the songs in your library.") } else {
+            List(groups) { group in NavigationLink(value: group) { GroupRow(group: group) }.songRow() }.stashList()
+        }
+    }
+
+    private func songRows(_ songs: [Track]) -> some View {
+        ForEach(songs) { track in
+            SongRow(track: track) {
+                if let i = songs.firstIndex(where: { $0.id == track.id }) { player.play(songs, from: i) }
+            }
+        }
+    }
+
+    private var recentRail: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("RECENTLY ADDED")
+                .font(.custom("Inter-Medium", size: 11, relativeTo: .caption2))
+                .tracking(0.8)
+                .foregroundStyle(album.ink)
+                .padding(.horizontal, 20)
+                .accessibilityAddTraits(.isHeader)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(lists.recent) { track in
+                        Button { player.play(lists.recent, from: lists.recent.firstIndex(of: track) ?? 0) } label: { recentCard(track) }
+                            .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+        }
+        .padding(.vertical, 8)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+
+    private func recentCard(_ track: Track) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Cover(name: track.artName, side: 144, corner: 12).padding(.bottom, 4)
+            Text(track.title).stashFont(.body)
+            Text(track.artist).stashFont(.bodySmall).foregroundStyle(Color(palette.textSecondary))
+        }
+        .lineLimit(1)
+        .frame(width: 144, alignment: .leading)
+    }
+
+    @ViewBuilder private var empty: some View {
+        if !query.isEmpty {
+            nothing("No matches", "Nothing in your library matches “\(query)”.")
+        } else {
+            ScrollView {
+                VStack(spacing: 12) {
+                    Text("No songs yet").stashFont(.title)
+                    Text("Connect Spotify or YouTube Music and your playlists' songs show up here. You can also find songs in Search, or import audio files from this phone.")
+                        .stashFont(.body)
+                        .foregroundStyle(Color(palette.textSecondary))
+                        .multilineTextAlignment(.center)
+                        .padding(.bottom, 8)
+                    Button { openTab(.sync) } label: {
+                        Text("Connect a music service")
+                            .stashFont(.bodyStrong)
+                            .foregroundStyle(album.onAccent)
+                            .padding(.horizontal, 24)
+                            .frame(minHeight: 44)
+                            .background(album.accent, in: Capsule())
+                    }
+                    .buttonStyle(Pressed())
+                    Button("Find songs in Search") { openTab(.search) }.stashFont(.bodyStrong).frame(minHeight: 44)
+                    Button("Import from this phone") { picking = true }.stashFont(.bodyStrong).frame(minHeight: 44)
+                }
+                .tint(album.ink)
+                .padding(.horizontal, 32)
+                .padding(.top, 72)
+                .frame(maxWidth: .infinity)
+            }
+            .clearsChrome()
+        }
+    }
+
+    private func nothing(_ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
+        VStack(spacing: 8) {
+            Text(title).stashFont(.title)
+            Text(detail).stashFont(.body).foregroundStyle(Color(palette.textSecondary)).multilineTextAlignment(.center)
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clearsChrome()
+    }
+}
+
+extension View {
+    func stashList() -> some View {
+        listStyle(.plain).scrollContentBackground(.hidden).environment(\.defaultMinListRowHeight, 0).clearsChrome()
+    }
+}

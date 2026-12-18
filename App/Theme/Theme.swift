@@ -32,7 +32,7 @@ extension View {
 
 /// Android's StashTypography: Space Grotesk for headings, Inter for the rest. Sizes follow Dynamic Type.
 enum StashFont {
-    case headline, title, titleSmall, body, bodySmall, label
+    case headline, title, titleSmall, body, bodyStrong, bodySmall, label
 
     var font: Font {
         switch self {
@@ -41,6 +41,7 @@ enum StashFont {
         case .title: .custom("SpaceGrotesk-Medium", size: 22, relativeTo: .title2)
         case .titleSmall: .custom("SpaceGrotesk-Medium", size: 16, relativeTo: .headline)
         case .body: .custom("Inter-Regular", size: 14, relativeTo: .body)
+        case .bodyStrong: .custom("Inter-SemiBold", size: 14, relativeTo: .body)
         case .bodySmall: .custom("Inter-Regular", size: 12, relativeTo: .caption)
         case .label: .custom("Inter-Medium", size: 12, relativeTo: .caption)
         }

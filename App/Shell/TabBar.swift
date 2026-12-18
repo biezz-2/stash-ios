@@ -3,7 +3,9 @@ import SwiftUI
 
 /// Android's StashNavigationBar: 64 high, the label on the selected tab only, a pill that grows from its centre.
 struct TabBar: View {
+    static let height: CGFloat = 64
     @Binding var selection: StashTab
+    @Environment(\.album) private var album
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -20,7 +22,7 @@ struct TabBar: View {
                 .accessibilityAddTraits(tab == selection ? .isSelected : [])
             }
         }
-        .frame(height: 64)
+        .frame(height: Self.height)
         .background {
             Rectangle().fill(.ultraThinMaterial)
                 .overlay(Color(palette.surface).opacity(0.84))
@@ -30,10 +32,12 @@ struct TabBar: View {
     }
 
     private func item(_ tab: StashTab, selected: Bool) -> some View {
-        let ink = Color(selected ? palette.accent : palette.textTertiary)
+        // The song's colour while it plays, as Android's selectedTab.
+        let lit = album.isPlaying ? album.ink : Color(palette.accent)
+        let ink = selected ? lit : Color(palette.textTertiary)
         return ZStack(alignment: .top) {
             Capsule()
-                .fill(Color(palette.accent).opacity(0.16))
+                .fill(lit.opacity(0.16))
                 .frame(width: 64, height: 32)
                 .scaleEffect(x: selected ? 1 : 0.4)
                 .opacity(selected ? 1 : 0)

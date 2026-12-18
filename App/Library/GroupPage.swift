@@ -1,0 +1,94 @@
+import StashKit
+import SwiftUI
+
+private func describe(_ group: SongGroup, count: Int) -> String {
+    let songs = count == 1 ? "1 song" : "\(count) songs"
+    return group.artist.map { "\($0) · \(songs)" } ?? songs
+}
+
+/// An artist or an album in the Library's list.
+struct GroupRow: View {
+    let group: SongGroup
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Cover(name: group.tracks.first { $0.artName != nil }?.artName, side: 56, corner: group.artist == nil ? 28 : 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(group.name).stashFont(.body)
+                Text(describe(group, count: group.tracks.count)).stashFont(.bodySmall).foregroundStyle(Color(palette.textSecondary))
+            }
+            .lineLimit(1)
+        }
+    }
+}
+
+/// An artist's or an album's songs.
+struct GroupPage: View {
+    let group: SongGroup
+    @Environment(Library.self) private var library
+    @Environment(Player.self) private var player
+    @Environment(\.palette) private var palette
+    @Environment(\.album) private var album
+    @Environment(\.dismiss) private var dismiss
+
+    /// As the library has them now: one may have been liked or deleted since the page opened.
+    private var tracks: [Track] {
+        let ids = Set(group.tracks.map(\.id))
+        return library.tracks.filter { ids.contains($0.id) }.sorted(by: group.artist == nil ? .album : .title)
+    }
+
+    var body: some View {
+        let tracks = tracks
+        VStack(spacing: 0) {
+            HStack {
+                IconButton("chevron.left", "Back", size: 19) { dismiss() }
+                Spacer()
+            }
+            .padding(.horizontal, 8)
+            List {
+                header(tracks).songRow()
+                ForEach(tracks) { track in
+                    SongRow(track: track) { player.play(tracks, from: tracks.firstIndex(of: track) ?? 0) }
+                }
+            }
+            .stashList()
+        }
+        .background(Color(palette.background).ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .onChange(of: tracks.isEmpty) { _, gone in if gone { dismiss() } }
+    }
+
+    private func header(_ tracks: [Track]) -> some View {
+        VStack(spacing: 6) {
+            Cover(name: tracks.first { $0.artName != nil }?.artName, side: 200, corner: group.artist == nil ? 100 : 12)
+            Text(group.name)
+                .stashFont(.headline)
+                .multilineTextAlignment(.center)
+                .padding(.top, 10)
+                .accessibilityAddTraits(.isHeader)
+            Text(describe(group, count: tracks.count)).stashFont(.body).foregroundStyle(Color(palette.textSecondary))
+            HStack(spacing: 12) {
+                button("Play", "play.fill", fill: album.accent, ink: album.onAccent) {
+                    player.setShuffled(false)
+                    player.play(tracks)
+                }
+                button("Shuffle", "shuffle", fill: Color(palette.elevated), ink: Color(palette.text)) { player.shuffle(tracks) }
+            }
+            .padding(.top, 10)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func button(_ title: LocalizedStringKey, _ icon: String, fill: Color, ink: Color, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .stashFont(.bodyStrong)
+                .foregroundStyle(ink)
+                .padding(.horizontal, 22)
+                .frame(minHeight: 44)
+                .background(fill, in: Capsule())
+        }
+        .buttonStyle(Pressed())
+    }
+}

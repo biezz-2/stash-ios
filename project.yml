@@ -32,6 +32,13 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [audio]
         UIAppFonts: [inter_regular.ttf, inter_medium.ttf, inter_semibold.ttf, space_grotesk_semibold.ttf, space_grotesk_bold.ttf]
+  StashTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies: [{ target: Stash }]
+    settings: { base: { GENERATE_INFOPLIST_FILE: YES } }
 schemes:
   Stash:
-    build: { targets: { Stash: all } }
+    build: { targets: { Stash: all, StashTests: [test] } }
+    test: { targets: [StashTests] }

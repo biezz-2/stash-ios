@@ -1,0 +1,236 @@
+import StashKit
+import SwiftUI
+
+/// Android's NowPlayingScreen, with its spacing (NpSpacing.kt). Pulling down closes it.
+struct NowPlaying: View {
+    let close: () -> Void
+    let openQueue: () -> Void
+    @Environment(Player.self) private var player
+    @Environment(Library.self) private var library
+    @Environment(\.palette) private var palette
+    @State private var pull: CGFloat = 0
+
+    var body: some View {
+        if let queued = player.current {
+            let track = library.current(queued)
+            GeometryReader { g in
+                let side = max(0, min(g.size.width - 48, g.size.height - 430))
+                VStack(spacing: 0) {
+                    HStack {
+                        IconButton("chevron.down", "Close", size: 18, action: close)
+                        Spacer()
+                        IconButton("music.note.list", "Up next", size: 18, action: openQueue)
+                    }
+                    .padding(.horizontal, 8)
+                    Spacer(minLength: 8).frame(maxHeight: 20)
+                    Cover(name: track.artName, side: side, corner: 12)
+                        .shadow(color: .black.opacity(0.35), radius: 24, y: 12)
+                    Spacer(minLength: 16).frame(maxHeight: 36)
+                    VStack(alignment: .leading, spacing: 0) {
+                        info(track)
+                        SeekBar().padding(.top, 16)
+                        Controls().padding(.top, 12)
+                        UpNextLine(open: openQueue).padding(.top, 2)
+                    }
+                    .lineLimit(1)
+                    .padding(.horizontal, 24)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .foregroundStyle(Color(palette.text))
+            .background { Ambient().ignoresSafeArea() }
+            .contentShape(Rectangle())
+            .offset(y: pull)
+            .gesture(pullDown)
+            .accessibilityAddTraits(.isModal)
+            .accessibilityAction(.escape, close)
+        }
+    }
+
+    @ViewBuilder private func info(_ track: Track) -> some View {
+        HStack(spacing: 12) {
+            Text(track.title).font(.custom("Inter-SemiBold", size: 22, relativeTo: .title2)).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            LikeButton(track: track)
+        }
+        Text(track.album.isEmpty ? track.artist : "\(track.artist) • \(track.album)")
+            .font(.custom("Inter-Regular", size: 15, relativeTo: .body))
+            .foregroundStyle(Color(palette.text).opacity(0.7))
+        Text(track.format)
+            .stashFont(.bodySmall)
+            .foregroundStyle(Color(palette.text).opacity(0.5))
+            .padding(.top, 6)
+    }
+
+    private var pullDown: some Gesture {
+        DragGesture(minimumDistance: 16)
+            .onChanged { move in
+                if pull > 0 || move.translation.height > abs(move.translation.width) { pull = max(0, move.translation.height) }
+            }
+            .onEnded { end in
+                if pull > 0, end.predictedEndTranslation.height > 240 { close() } else { withAnimation(.spring(duration: 0.3)) { pull = 0 } }
+            }
+    }
+}
+
+private struct Controls: View {
+    @Environment(Player.self) private var player
+    @Environment(\.palette) private var palette
+    @Environment(\.album) private var album
+
+    var body: some View {
+        let quiet = Color(palette.text).opacity(0.6), shuffled = player.queue.isShuffled, mode = player.queue.repeatMode
+        HStack(spacing: 0) {
+            IconButton("shuffle", "Shuffle", size: 19) { player.setShuffled(!shuffled) }
+                .foregroundStyle(shuffled ? album.accent : quiet)
+                .accessibilityAddTraits(shuffled ? .isSelected : [])
+            Spacer()
+            IconButton("backward.end.fill", "Previous", size: 25) { player.previous() }
+            Spacer()
+            PlayButton(side: 64, glyph: 27)
+            Spacer()
+            IconButton("forward.end.fill", "Next", size: 25) { player.next() }
+            Spacer()
+            IconButton(mode == .one ? "repeat.1" : "repeat", "Repeat", size: 19) { player.cycleRepeat() }
+                .foregroundStyle(mode == .off ? quiet : album.accent)
+                .accessibilityValue(mode == .off ? "Off" : mode == .all ? "All" : "One song")
+        }
+    }
+}
+
+/// "Up next · Title — Artist". Keeps its height when nothing follows, so the last song doesn't move the page.
+private struct UpNextLine: View {
+    let open: () -> Void
+    @Environment(Player.self) private var player
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        ZStack {
+            if let next = player.queue.following()?.track {
+                Button(action: open) {
+                    (Text("Up next").font(.custom("Inter-SemiBold", size: 12, relativeTo: .caption))
+                        + Text(verbatim: " · \(next.title) — \(next.artist)").font(StashFont.label.font))
+                        .foregroundStyle(Color(palette.text).opacity(0.6))
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the queue")
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 40)
+    }
+}
+
+/// Android's add button: a plus, then a tick in the album's colour.
+struct LikeButton: View {
+    let track: Track
+    @Environment(Library.self) private var library
+    @Environment(\.palette) private var palette
+    @Environment(\.album) private var album
+
+    var body: some View {
+        Button { library.toggleLike(track.id) } label: {
+            Image(systemName: track.isLiked ? "checkmark.circle.fill" : "plus.circle")
+                .font(.system(size: 23))
+                .foregroundStyle(track.isLiked ? album.accent : Color(palette.text))
+                .frame(width: 40, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(Pressed())
+        .accessibilityLabel(track.isLiked ? "Remove from Liked Songs" : "Add to Liked Songs")
+    }
+}
+
+/// Android's GlowingProgressBar: the song only moves when the finger lifts.
+private struct SeekBar: View {
+    @Environment(Player.self) private var player
+    @Environment(\.palette) private var palette
+    @Environment(\.album) private var album
+    @State private var dragged: Double?
+
+    var body: some View {
+        let length = player.duration
+        let shown = dragged.map { $0 * length } ?? player.position
+        VStack(spacing: 0) {
+            GeometryReader { g in bar(width: g.size.width, at: length > 0 ? min(1, shown / length) : 0) }
+                .frame(height: 28)
+            HStack {
+                Text(verbatim: clock(shown))
+                Spacer()
+                Text(verbatim: "-" + clock(length - shown))
+            }
+            .font(StashFont.bodySmall.font.monospacedDigit())
+            .foregroundStyle(Color(palette.text).opacity(0.7))
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Playback position")
+        .accessibilityValue("\(clock(shown)) of \(clock(length))")
+        .accessibilityAdjustableAction { player.seek(to: player.position + ($0 == .increment ? 10 : -10)) }
+    }
+
+    private func bar(width: CGFloat, at fraction: Double) -> some View {
+        let x = width * fraction
+        return ZStack(alignment: .leading) {
+            Capsule().fill(Color(palette.text).opacity(0.15)).frame(height: 4)
+            Capsule()
+                .fill(LinearGradient(colors: [album.accent.opacity(0.6), album.accent], startPoint: .leading, endPoint: .trailing))
+                .frame(width: x, height: 4)
+            Circle().fill(album.accent.opacity(dragged == nil ? 0.5 : 1)).frame(width: 14, height: 14).offset(x: x - 7)
+        }
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { dragged = min(1, max(0, $0.location.x / max(1, width))) }
+                .onEnded { _ in
+                    if let dragged { player.seek(to: dragged * player.duration) }
+                    dragged = nil
+                }
+        )
+    }
+}
+
+/// Android's AmbientBackground: three soft lights in the album's colours turning slowly about the middle.
+private struct Ambient: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.album) private var album
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var turning = false
+
+    private struct Orb { let size, start, period, dark, light: Double }
+    private static let orbs = [
+        Orb(size: 1.3, start: 0, period: 12, dark: 0.525, light: 0.33),
+        Orb(size: 1.105, start: 120, period: 16, dark: 0.375, light: 0.225),
+        Orb(size: 0.91, start: 240, period: 20, dark: 0.3, light: 0.165),
+    ]
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack {
+                Color(ARGB(scheme == .light ? 0xFFF4F1FA : 0xFF06060C))
+                light(Self.orbs[0], album.roles.dom, unit: min(g.size.width, g.size.height))
+                light(Self.orbs[1], album.roles.vib, unit: min(g.size.width, g.size.height))
+                light(Self.orbs[2], album.roles.mut, unit: min(g.size.width, g.size.height))
+            }
+            .frame(width: g.size.width, height: g.size.height)
+            .clipped()
+        }
+        .onAppear { turning = !reduceMotion }
+        .accessibilityHidden(true)
+    }
+
+    private func light(_ orb: Orb, _ colour: ARGB, unit: CGFloat) -> some View {
+        let side = unit * orb.size
+        let c = Color(colour).opacity(scheme == .light ? orb.light : orb.dark)
+        return Circle()
+            .fill(RadialGradient(stops: [.init(color: c, location: 0.3), .init(color: c.opacity(0), location: 1)],
+                                 center: .center, startRadius: 0, endRadius: side / 2))
+            .frame(width: side, height: side)
+            .offset(x: unit * 0.18)
+            .rotationEffect(.degrees(orb.start + (turning ? 360 : 0)))
+            .animation(turning ? .linear(duration: orb.period).repeatForever(autoreverses: false) : nil, value: turning)
+    }
+}
