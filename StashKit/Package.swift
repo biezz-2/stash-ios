@@ -7,7 +7,9 @@ let package = Package(
     platforms: [.iOS(.v17), .macOS(.v14)],
     products: [.library(name: "StashKit", targets: ["StashKit"])],
     targets: [
-        .target(name: "StashKit"),
+        // Apple's systems have their own SQLite3 module.
+        .systemLibrary(name: "CSQLite", providers: [.apt(["libsqlite3-dev"])]),
+        .target(name: "StashKit", dependencies: [.target(name: "CSQLite", condition: .when(platforms: [.linux]))]),
         .testTarget(name: "StashKitTests", dependencies: ["StashKit"]),
     ]
 )
