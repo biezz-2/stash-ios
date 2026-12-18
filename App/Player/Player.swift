@@ -24,6 +24,9 @@ final class Player {
     @ObservationIgnored private var resumeAfterInterruption = false
     @ObservationIgnored private var ticker: Timer?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    /// What was last written, so a queue is only written when it changed.
+    @ObservationIgnored private var keptQueue: SavedQueue?
+    @ObservationIgnored private var keptPosition = 0.0
 
     /// The song in the engine: where in the file it began, and which of the node's own samples that was.
     private struct Sounding { let file: AVAudioFile; let start: AVAudioFramePosition; let nodeStart: AVAudioFramePosition }
@@ -34,6 +37,35 @@ final class Player {
         engine.connect(node, to: engine.mainMixerNode, format: nil)
         listen()
         takeRemoteCommands()
+        restore()
+    }
+
+    // MARK: Between launches
+
+    private struct KeptPosition: Codable { let seconds: Double }
+    private var queueFile: URL { library.folder.appending(path: "queue.json") }
+    private var positionFile: URL { library.folder.appending(path: "position.json") }
+
+    /// The last queue, on its song and place, paused.
+    private func restore() {
+        guard let data = try? Data(contentsOf: queueFile), let saved = try? JSONDecoder().decode(SavedQueue.self, from: data),
+              let (found, keptSong) = PlayQueue.restored(saved, from: library.tracks) else { return }
+        queue = found
+        keptQueue = saved
+        let kept = (try? Data(contentsOf: positionFile)).flatMap { try? JSONDecoder().decode(KeptPosition.self, from: $0) }
+        load(at: keptSong ? kept?.seconds ?? 0 : 0, playing: false)
+    }
+
+    private func keepQueue() {
+        let saved = queue.saved
+        guard saved != keptQueue else { return }
+        keptQueue = saved
+        if let data = try? JSONEncoder().encode(saved) { try? data.write(to: queueFile, options: .atomic) }
+    }
+
+    private func keepPosition() {
+        keptPosition = position
+        if let data = try? JSONEncoder().encode(KeptPosition(seconds: position)) { try? data.write(to: positionFile, options: .atomic) }
     }
 
     // MARK: What the screens ask for
@@ -120,6 +152,7 @@ final class Player {
     /// Changes the queue. When that changes what follows and the old one was already handed over, the song is loaded again where it is.
     private func edit(_ change: (inout PlayQueue) -> Void) {
         change(&queue)
+        keepQueue()
         if let handedOver, handedOver.id != queue.following()?.id { load(at: now(), playing: isPlaying) }
     }
 
@@ -223,6 +256,7 @@ final class Player {
                 guard let self, self.isPlaying else { return }
                 self.position = self.now()
                 self.handOver()
+                if abs(self.position - self.keptPosition) >= 5 { self.keepPosition() }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -290,6 +324,8 @@ final class Player {
 
     /// Tells the lock screen and Control Center what's playing. They run the clock themselves between calls.
     private func publish() {
+        keepQueue()
+        keepPosition()
         let center = MPNowPlayingInfoCenter.default()
         guard let track = current else { center.nowPlayingInfo = nil; return }
         var info: [String: Any] = [

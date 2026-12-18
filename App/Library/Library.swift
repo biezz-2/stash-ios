@@ -13,10 +13,12 @@ final class Library {
 
     @ObservationIgnored private let store: LibraryStore?
     @ObservationIgnored private let files: MusicFiles
+    @ObservationIgnored let folder: URL
 
     init(folder: URL = .applicationSupportDirectory.appending(path: "Stash")) {
         let files = MusicFiles(root: folder)
         self.files = files
+        self.folder = folder
         let opened = Result {
             try files.create()
             let store = try LibraryStore(path: folder.appending(path: "library.db").path(percentEncoded: false))

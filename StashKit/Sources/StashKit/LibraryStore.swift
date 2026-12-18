@@ -54,6 +54,10 @@ public final class LibraryStore {
         return added
     }
 
+    /// Adds many at once, or none of them when one can't be added.
+    @discardableResult
+    public func addAll(_ tracks: [Track]) throws -> [Track] { try db.transaction { try tracks.map(add) } }
+
     public func setLiked(_ id: Int64, at date: Date?) throws {
         try db.run("UPDATE tracks SET liked_at = ? WHERE id = ?", [date.map { .real($0.timeIntervalSince1970) } ?? .null, .int(id)])
     }

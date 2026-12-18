@@ -11,12 +11,12 @@ public struct PlayQueue: Equatable, Sendable {
     }
 
     /// In the order they play.
-    public private(set) var entries: [Entry] = []
-    public private(set) var index = 0
-    public private(set) var isShuffled = false
+    public internal(set) var entries: [Entry] = []
+    public internal(set) var index = 0
+    public internal(set) var isShuffled = false
     public var repeatMode: RepeatMode = .off
     /// The order to go back to when shuffle is switched off.
-    private var unshuffled: [UUID] = []
+    var unshuffled: [UUID] = []
 
     public init() {}
 

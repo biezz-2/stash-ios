@@ -115,6 +115,29 @@ final class PlaybackTests: XCTestCase {
         XCTAssertFalse(player.isPlaying)
     }
 
+    func testTheQueueAndPlaceComeBackAfterARestart() async throws {
+        await library.add(try ["tagged.flac", "tagged.mp3"].map(fixture))
+        player.play([try song("Flac Song"), try song("MP3 Song")], from: 1)
+        player.cycleRepeat()
+        player.seek(to: 1.1)
+        player.pause()
+        let place = player.position
+        let reopened = Library(folder: folder)
+        let again = Player(library: reopened)
+        XCTAssertEqual(again.current?.title, "MP3 Song")
+        XCTAssertEqual(again.queue.entries.count, 2)
+        XCTAssertEqual(again.queue.repeatMode, .all)
+        XCTAssertEqual(again.position, place, accuracy: 0.02)
+        XCTAssertFalse(again.isPlaying, "it waits to be asked")
+        again.resume()
+        try await wait(for: "playing on") { again.position > place + 0.2 }
+        again.pause()
+
+        again.forget(try song("MP3 Song"))
+        again.forget(try song("Flac Song"))
+        XCTAssertNil(Player(library: Library(folder: folder)).current, "an emptied queue stays empty")
+    }
+
     func testAMissingFileIsPassedOver() async throws {
         await library.add(try ["tagged.flac", "tagged.mp3"].map(fixture))
         let first = try song("Flac Song")

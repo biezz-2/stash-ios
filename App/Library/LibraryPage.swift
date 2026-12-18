@@ -28,15 +28,16 @@ struct LibraryPage: View {
     @State private var searching = false
     @State private var query = ""
     @State private var picking = false
-    @State private var lists = Lists()
+    /// Nil until they've been worked out the first time.
+    @State private var lists: Lists?
+    @State private var opened: SongGroup?
     @FocusState private var typing: Bool
 
     /// Worked out when the songs, the search or the order change, not each time the page is drawn.
-    private struct Lists {
+    private struct Lists: Sendable {
         var songs: [Track] = [], liked: [Track] = [], recent: [Track] = []
         var artists: [SongGroup] = [], albums: [SongGroup] = []
 
-        init() {}
         init(_ want: Wanted) {
             let found = want.tracks.matching(want.query)
             songs = found.sorted(by: want.sort)
@@ -47,7 +48,7 @@ struct LibraryPage: View {
         }
     }
 
-    private struct Wanted: Equatable { let tracks: [Track]; let query: String; let sort: SongSort }
+    private struct Wanted: Equatable, Sendable { let tracks: [Track]; let query: String; let sort: SongSort }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -55,22 +56,33 @@ struct LibraryPage: View {
             if let importing = library.importing { progress(importing.done, of: importing.total) }
             if searching { searchBar }
             chips
-            list
+            if let lists { list(lists) } else { Spacer() }
         }
-        .onChange(of: Wanted(tracks: library.tracks, query: query, sort: sort), initial: true) { _, want in lists = Lists(want) }
+        .task(id: Wanted(tracks: library.tracks, query: query, sort: sort)) {
+            // Off the main thread: a library of tens of thousands takes long enough to make typing stutter.
+            let want = Wanted(tracks: library.tracks, query: query, sort: sort)
+            let made = await Task.detached(priority: .userInitiated) { Lists(want) }.value
+            guard !Task.isCancelled else { return }
+            lists = made
+            #if DEBUG
+            if let name = UserDefaults.standard.string(forKey: "group"), opened == nil {
+                opened = (made.artists + made.albums).first { $0.name == name }
+            }
+            #endif
+        }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): Task { await library.add(urls) }
             case .failure(let error): library.message = error.localizedDescription
             }
         }
-        .navigationDestination(for: SongGroup.self) { GroupPage(group: $0) }
+        .navigationDestination(item: $opened) { GroupPage(group: $0) }
     }
 
     private var actions: some View {
         HStack(spacing: 0) {
             Spacer()
-            IconButton("shuffle", "Shuffle", size: 19) { player.shuffle(chip == .liked ? lists.liked : lists.songs) }
+            IconButton("shuffle", "Shuffle", size: 19) { player.shuffle((chip == .liked ? lists?.liked : lists?.songs) ?? []) }
                 .foregroundStyle(album.accent)
                 .disabled(library.tracks.isEmpty)
             IconButton("plus", "Import audio files", size: 21) { picking = true }
@@ -159,12 +171,12 @@ struct LibraryPage: View {
             .contentShape(Rectangle())
     }
 
-    @ViewBuilder private var list: some View {
+    @ViewBuilder private func list(_ lists: Lists) -> some View {
         switch chip {
         case .songs:
             if lists.songs.isEmpty { empty } else {
                 List {
-                    if !lists.recent.isEmpty { recentRail }
+                    if !lists.recent.isEmpty { recentRail(lists.recent) }
                     songRows(lists.songs)
                 }
                 .stashList()
@@ -181,7 +193,7 @@ struct LibraryPage: View {
 
     @ViewBuilder private func groups(_ groups: [SongGroup], none: LocalizedStringKey) -> some View {
         if groups.isEmpty { nothing(none, "They come from the songs in your library.") } else {
-            List(groups) { group in NavigationLink(value: group) { GroupRow(group: group) }.songRow() }.stashList()
+            List(groups) { group in Button { opened = group } label: { GroupRow(group: group) }.songRow() }.stashList()
         }
     }
 
@@ -193,7 +205,7 @@ struct LibraryPage: View {
         }
     }
 
-    private var recentRail: some View {
+    private func recentRail(_ recent: [Track]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("RECENTLY ADDED")
                 .font(.custom("Inter-Medium", size: 11, relativeTo: .caption2))
@@ -203,8 +215,8 @@ struct LibraryPage: View {
                 .accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 12) {
-                    ForEach(lists.recent) { track in
-                        Button { player.play(lists.recent, from: lists.recent.firstIndex(of: track) ?? 0) } label: { recentCard(track) }
+                    ForEach(recent) { track in
+                        Button { player.play(recent, from: recent.firstIndex(of: track) ?? 0) } label: { recentCard(track) }
                             .buttonStyle(.plain)
                     }
                 }

@@ -19,7 +19,9 @@ struct GroupRow: View {
                 Text(describe(group, count: group.tracks.count)).stashFont(.bodySmall).foregroundStyle(Color(palette.textSecondary))
             }
             .lineLimit(1)
+            Spacer(minLength: 0)
         }
+        .contentShape(Rectangle())
     }
 }
 

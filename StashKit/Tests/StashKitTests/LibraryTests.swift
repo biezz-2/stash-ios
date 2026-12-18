@@ -38,6 +38,34 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(songs.byAlbum().map(\.name), ["A", "B", "B"])
     }
 
+    /// The largest library anyone has reported on Android. Prints its times; fails only when something is far off.
+    func testALibraryOf66703Songs() throws {
+        func time<T>(_ what: String, _ work: () throws -> T) rethrows -> T {
+            let start = Date()
+            let result = try work()
+            let seconds = Date().timeIntervalSince(start)
+            print("66,703 songs, \(what): \(Int(seconds * 1000)) ms")
+            XCTAssertLessThan(seconds, 15, what)
+            return result
+        }
+        let store = try LibraryStore(path: path())
+        try store.addAll((0..<66_703).map { i in
+            Track(title: "Song \(i * 7919 % 66_703)", artist: "Artist \(i % 4001)", album: "Album \(i % 9001)", durationMs: 1000 + i, fileName: "\(i).mp3", addedAt: Date(timeIntervalSince1970: Double(i)))
+        })
+        let songs = try time("read") { try store.tracks() }
+        XCTAssertEqual(songs.count, 66_703)
+        for sort in SongSort.allCases { XCTAssertEqual(time("sort \(sort)") { songs.sorted(by: sort) }.count, 66_703) }
+        XCTAssertEqual(time("artists") { songs.byArtist() }.count, 4001)
+        XCTAssertGreaterThan(time("albums") { songs.byAlbum() }.count, 9000)
+        XCTAssertEqual(time("search") { songs.matching("song 41234") }.count, 1)
+        var queue = PlayQueue(), rng = Seeded(state: 1)
+        queue.play(songs, from: 500, using: &rng)
+        time("shuffle") { queue.setShuffled(true, using: &rng) }
+        let saved = try time("save the queue") { try JSONEncoder().encode(queue.saved) }
+        print("66,703 songs, saved queue: \(saved.count / 1024) KB")
+        XCTAssertNotNil(try time("restore the queue") { PlayQueue.restored(try JSONDecoder().decode(SavedQueue.self, from: saved), from: songs) })
+    }
+
     func testClock() {
         let cases: [(Double, String)] = [(0, "0:00"), (7.9, "0:07"), (187, "3:07"), (3765, "1:02:45"), (-1, "0:00"), (Double.nan, "0:00")]
         for (seconds, text) in cases { XCTAssertEqual(clock(seconds), text) }

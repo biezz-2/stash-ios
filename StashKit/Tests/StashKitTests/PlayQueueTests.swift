@@ -103,6 +103,33 @@ final class PlayQueueTests: XCTestCase {
         XCTAssertEqual(ids(q), [1, 2, 4, 3])
     }
 
+    func testAShuffledQueueComesBackAsItWas() throws {
+        var q = queue(12, from: 3)
+        q.setShuffled(true, using: &rng)
+        _ = q.advance()
+        q.repeatMode = .all
+        let kept = try JSONDecoder().decode(SavedQueue.self, from: JSONEncoder().encode(q.saved))
+        var (back, sameSong) = try XCTUnwrap(PlayQueue.restored(kept, from: (0..<12).map { song($0) }))
+        XCTAssertTrue(sameSong)
+        XCTAssertEqual(ids(back), ids(q))
+        XCTAssertEqual(back.current?.track, q.current?.track)
+        XCTAssertEqual(back.repeatMode, .all)
+        back.setShuffled(false, using: &rng)
+        XCTAssertEqual(ids(back), Array(0..<12))
+    }
+
+    func testASavedQueueLosesDeletedSongs() throws {
+        let saved = queue(5, from: 2).saved
+        let left = [0, 1, 3].map { song($0) }
+        let (q, sameSong) = try XCTUnwrap(PlayQueue.restored(saved, from: left))
+        XCTAssertFalse(sameSong)
+        XCTAssertEqual(ids(q), [0, 1, 3])
+        XCTAssertEqual(q.current?.track.id, 3, "the next one left")
+        XCTAssertEqual(PlayQueue.restored(saved, from: [song(0)])?.queue.current?.track.id, 0)
+        XCTAssertNil(PlayQueue.restored(saved, from: []))
+        XCTAssertNil(PlayQueue.restored(PlayQueue().saved, from: left))
+    }
+
     func testEmptyQueue() {
         var q = PlayQueue()
         XCTAssertNil(q.current); XCTAssertNil(q.following()); XCTAssertFalse(q.advance()); XCTAssertFalse(q.goBack())
