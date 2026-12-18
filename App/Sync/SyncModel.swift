@@ -16,6 +16,14 @@ final class SyncModel {
     private(set) var lastSync: Date?
     /// What the last sync couldn't do, for the line under the accounts.
     private(set) var trouble: String?
+    /// When Auto-sync runs.
+    var schedule: SyncSchedule {
+        didSet {
+            guard schedule != oldValue else { return }
+            defaults.set(try? JSONEncoder().encode(schedule), forKey: "schedule")
+            AutoSync.plan(schedule)
+        }
+    }
 
     @ObservationIgnored private let syncer: Syncer?
     @ObservationIgnored private let accounts: Accounts
@@ -24,10 +32,16 @@ final class SyncModel {
     @ObservationIgnored private var task: Task<Void, Never>?
     /// Something was picked while a sync was running: look once more when it ends.
     @ObservationIgnored private var pickedMeanwhile = false
+    @ObservationIgnored private let isOnWifi: () async -> Bool
+    /// When Auto-sync last tried, so a service that's down isn't asked each time the app is opened.
+    @ObservationIgnored private var lastTry = Date.distantPast
 
-    init(folder: URL, accounts: Accounts, defaults: UserDefaults = .standard, client: ((Service) -> (any MusicService)?)? = nil) {
+    init(folder: URL, accounts: Accounts, defaults: UserDefaults = .standard, client: ((Service) -> (any MusicService)?)? = nil,
+         isOnWifi: @escaping () async -> Bool = { await AutoSync.isOnWifi() }) {
         self.accounts = accounts
         self.defaults = defaults
+        self.isOnWifi = isOnWifi
+        schedule = defaults.data(forKey: "schedule").flatMap { try? JSONDecoder().decode(SyncSchedule.self, from: $0) } ?? SyncSchedule()
         self.client = client ?? { accounts.client($0) }
         syncer = try? Syncer(path: folder.appending(path: "library.db").path(percentEncoded: false))
         lastSync = defaults.object(forKey: "lastSync") as? Date
@@ -47,7 +61,17 @@ final class SyncModel {
 
     func songs(in playlist: Int64) async -> [SyncedSong] { (try? await syncer?.songs(in: playlist)) ?? [] }
 
+    func history() async -> [SyncRun] { (try? await syncer?.runs()) ?? [] }
+
     func start() { run(onlyPicked: false) }
+
+    /// Runs an Auto-sync that has come round and hasn't happened yet.
+    func catchUp(at now: Date = Date()) async {
+        guard schedule.isDue(at: now, lastSync: lastSync), now.timeIntervalSince(lastTry) > 600, !isSyncing else { return }
+        if schedule.wifiOnly, await !isOnWifi() { return }
+        lastTry = now
+        start()
+    }
     func stop() { task?.cancel() }
 
     /// Picks playlists to keep on this phone, or lets them go. The songs of one that's new are read right away.
@@ -69,10 +93,11 @@ final class SyncModel {
         phase = .fetching
         progress = 0
         pickedMeanwhile = false
+        let started = Date()
         task = Task {
             // Half a minute or so to finish in when the app is left.
             let background = UIApplication.shared.beginBackgroundTask { [weak self] in self?.stop() }
-            var reports: [(Service, SyncReport)] = [], stopped = false
+            var reports: [(Service, SyncReport)] = [], stopped = false, failure: String?
             do {
                 for (n, (service, client)) in services.enumerated() {
                     let step: @Sendable (Syncer.Progress) async -> Void = { [weak self] p in await self?.show(p, service: n, of: services.count) }
@@ -81,7 +106,8 @@ final class SyncModel {
                     reports.append((service, report))
                 }
             } catch is CancellationError { stopped = true } catch {
-                trouble = "The sync couldn't be saved on this phone. \(error)"
+                failure = "The sync couldn't be saved on this phone. \(error)"
+                trouble = failure
                 stopped = true
             }
             await load()
@@ -93,6 +119,13 @@ final class SyncModel {
                     defaults.set(lastSync, forKey: "lastSync")
                 }
                 if reports.contains(where: { $0.1.problem == .signedOut }) { await accounts.check() }
+            }
+            if !onlyPicked {
+                let reached = reports.contains { $0.1.problem == nil && !$0.1.isOffline }
+                let outcome: SyncRun.Outcome = failure != nil ? .failed : stopped ? .stopped : !reached ? .failed : trouble == nil ? .done : .partly
+                let run = SyncRun(started: started, finished: Date(), outcome: outcome, newSongs: reports.reduce(0) { $0 + $1.1.newSongs },
+                                  playlists: reports.reduce(0) { $0 + $1.1.playlists }, detail: failure ?? (stopped ? nil : trouble))
+                try? await syncer.record(run)
             }
             phase = nil
             UIApplication.shared.endBackgroundTask(background)

@@ -33,6 +33,13 @@ public final class LibraryStore {
             """,
             "CREATE INDEX playlist_songs_by_song ON playlist_songs (song_id)",
         ],
+        [
+            """
+            CREATE TABLE sync_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, started_at REAL NOT NULL, finished_at REAL NOT NULL, outcome TEXT NOT NULL,
+                new_songs INTEGER NOT NULL, playlists INTEGER NOT NULL, detail TEXT)
+            """,
+        ],
     ]
 
     let db: Database

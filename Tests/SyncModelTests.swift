@@ -42,10 +42,10 @@ final class SyncModelTests: XCTestCase {
         defaults.removePersistentDomain(forName: "sync-tests")
     }
 
-    private func model() -> SyncModel {
+    private func model(wifi: Bool = true) -> SyncModel {
         let accounts = Accounts(store: NoSignIns(), defaults: defaults) { _, _ in AccountProfile(id: "a", name: "A") }
         let service = service!
-        return SyncModel(folder: folder, accounts: accounts, defaults: defaults) { $0 == .spotify ? service : nil }
+        return SyncModel(folder: folder, accounts: accounts, defaults: defaults, client: { $0 == .spotify ? service : nil }, isOnWifi: { wifi })
     }
 
     private func id(_ ref: String, _ m: SyncModel) throws -> Int64 { try XCTUnwrap(m.playlists.first { $0.ref == ref }).id }
@@ -99,10 +99,35 @@ final class SyncModelTests: XCTestCase {
         XCTAssertFalse(m.isSyncing)
         XCTAssertNil(m.lastSync)
         XCTAssertNil(m.trouble)
+        var outcomes = await m.history().map(\.outcome)
+        XCTAssertEqual(outcomes, [.stopped])
         await service.set(isOut: true)
         m.start()
         await m.finish()
         XCTAssertNil(m.lastSync)
         XCTAssertTrue(m.trouble?.contains("Spotify") == true)
+        outcomes = await m.history().map(\.outcome)
+        XCTAssertEqual(outcomes, [.failed, .stopped])
+    }
+
+    func testAMissedAutoSyncRunsOnceWhenTheAppOpens() async throws {
+        let tomorrow = Date() + 86_400
+        let offline = model(wifi: false)
+        await offline.catchUp(at: tomorrow)
+        XCTAssertFalse(offline.isSyncing, "it's off")
+        offline.schedule.isOn = true
+        await offline.catchUp(at: tomorrow)
+        XCTAssertFalse(offline.isSyncing, "Wi-Fi only")
+        // The schedule is there after a restart.
+        let m = model()
+        XCTAssertTrue(m.schedule.isOn)
+        await m.catchUp(at: tomorrow)
+        XCTAssertTrue(m.isSyncing)
+        await m.finish()
+        let runs = await m.history()
+        XCTAssertEqual(runs.map(\.outcome), [.done])
+        XCTAssertEqual(runs.first?.playlists, 2)
+        await m.catchUp(at: Date())
+        XCTAssertFalse(m.isSyncing, "it has been done")
     }
 }

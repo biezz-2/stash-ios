@@ -15,6 +15,8 @@ public protocol MusicService: Sendable {
 /// What a sync did with one service.
 public struct SyncReport: Equatable, Sendable {
     public var newPlaylists = 0
+    /// How many playlists and mixes the service listed.
+    public var playlists = 0
     public var newSongs = 0
     /// Playlists that couldn't be read, or only partly.
     public var troubled: [String] = []
@@ -43,6 +45,9 @@ public actor Syncer {
     public func songs(in playlist: Int64) throws -> [SyncedSong] { try store.songs(in: playlist) }
     public func setOn(_ playlists: [Int64], _ on: Bool) throws { for p in playlists { try store.setOn(p, on) } }
 
+    public func runs() throws -> [SyncRun] { try store.runs() }
+    public func record(_ run: SyncRun) throws { try store.record(run) }
+
     // MARK: Syncing
 
     /// Lists a service's playlists and mixes, then reads the songs of those switched on. New ones start switched off: the listener
@@ -59,6 +64,7 @@ public actor Syncer {
             let mixIDs = Set(mixes.items.map(\.id))
             let own = Remote(playlists.items.filter { !mixIDs.contains($0.id) }, isComplete: playlists.isComplete)
             if !playlists.isComplete { report.troubled.append("Playlists") }
+            report.playlists = own.items.count + mixes.items.count
             let date = now()
             try store.list(Remote([RemotePlaylist(id: "liked", name: "Liked Songs")], isComplete: true), kind: .liked, of: name, at: date)
             report.newPlaylists += try store.list(own, kind: .playlist, of: name, at: date)

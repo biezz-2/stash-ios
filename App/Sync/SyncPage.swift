@@ -9,6 +9,8 @@ struct SyncPage: View {
     @State private var accountsOpen = false
     @State private var choosing: Service? = UserDefaults.standard.string(forKey: "choose").flatMap(Service.init)
     @State private var opened: Playlist?
+    @State private var historyOpen = UserDefaults.standard.string(forKey: "page") == "history"
+    @State private var scheduleOpen = UserDefaults.standard.string(forKey: "sheet") == "schedule"
 
     /// The services to show: an expired sign-in still has its playlists.
     private var connected: [Service] { Service.allCases.filter { ![.signedOut, .connecting].contains(accounts.state($0)) } }
@@ -24,6 +26,11 @@ struct SyncPage: View {
                     if sync.lastSync == nil { ready } else { onThisPhone(connected) }
                     cards(connected).padding(.top, 26)
                     if let trouble = sync.trouble { troubleRow(trouble).padding(.top, 14) }
+                    VStack(spacing: 0) {
+                        linkRow("Auto-sync", sync.schedule.summary) { scheduleOpen = true }
+                        linkRow("History", nil) { historyOpen = true }
+                    }
+                    .padding(.top, 14)
                 }
             }
             .padding(.horizontal, 20)
@@ -34,6 +41,8 @@ struct SyncPage: View {
         .background(alignment: .top) { if !connected.isEmpty { AmbientBackdrop(arts: arts) } }
         .task { await sync.load() }
         .navigationDestination(isPresented: $accountsOpen) { AccountsPage() }
+        .navigationDestination(isPresented: $historyOpen) { SyncHistoryPage() }
+        .sheet(isPresented: $scheduleOpen) { ScheduleSheet().stashTheme() }
         .navigationDestination(item: $choosing) { ChoosePage(service: $0) }
         .navigationDestination(item: $opened) { PlaylistPage(playlist: $0) }
     }
@@ -275,6 +284,24 @@ struct SyncPage: View {
         .padding(.horizontal, 4)
         .padding(.vertical, 10)
         .accessibilityElement(children: .combine)
+    }
+
+    /// A plain row under a hairline (Android's SyncLinkRow).
+    private func linkRow(_ title: LocalizedStringKey, _ value: String?, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).font(.custom("Inter-Regular", size: 16, relativeTo: .body))
+                Spacer(minLength: 8)
+                if let value { Text(value).stashFont(.bodySmall).foregroundStyle(Color(palette.textSecondary)) } else {
+                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .medium)).foregroundStyle(Color(palette.textSecondary))
+                }
+            }
+            .padding(.horizontal, 4)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Pressed())
+        .overlay(alignment: .top) { Color(palette.glassBorder).frame(height: 1) }
     }
 
     private var expiredBanner: some View {

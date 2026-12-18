@@ -7,6 +7,7 @@ struct StashApp: App {
     @State private var player: Player
     @State private var accounts: Accounts
     @State private var sync: SyncModel
+    @Environment(\.scenePhase) private var scene
 
     init() {
         let library = Library()
@@ -18,7 +19,9 @@ struct StashApp: App {
         let accounts = Accounts(), client: ((Service) -> (any MusicService)?)? = nil
         #endif
         _accounts = State(initialValue: accounts)
-        _sync = State(initialValue: SyncModel(folder: library.folder, accounts: accounts, client: client))
+        let sync = SyncModel(folder: library.folder, accounts: accounts, client: client)
+        _sync = State(initialValue: sync)
+        AutoSync.register(sync)
     }
 
     var body: some Scene {
@@ -30,6 +33,14 @@ struct StashApp: App {
                 .environment(player)
                 .environment(accounts)
                 .environment(sync)
+                .onChange(of: scene, initial: true) { _, now in
+                    switch now {
+                    case .active: Task { await sync.catchUp() }
+                    // Asked again each time: iOS forgets a request once it has been used.
+                    case .background: AutoSync.plan(sync.schedule)
+                    default: break
+                    }
+                }
                 #if DEBUG
                 .task { await DebugLaunch.run(library, player, sync) }
                 #endif

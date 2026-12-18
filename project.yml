@@ -30,7 +30,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, processing]
+        BGTaskSchedulerPermittedIdentifiers: [app.stashfm.ios.sync]
         UIAppFonts: [inter_regular.ttf, inter_medium.ttf, inter_semibold.ttf, space_grotesk_semibold.ttf, space_grotesk_bold.ttf]
   StashTests:
     type: bundle.unit-test
