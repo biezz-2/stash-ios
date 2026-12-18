@@ -41,6 +41,7 @@ jobs:
       - name: Screenshots of every tab, dark and light
         run: bash scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/Stash.app shots
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: screenshots
           path: shots

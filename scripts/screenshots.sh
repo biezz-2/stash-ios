@@ -13,8 +13,14 @@ for look in dark light; do
     xcrun simctl launch --terminate-running-process "$PHONE" $ID -tab $tab > /dev/null
     sleep 4
     # Still running after four seconds, or it crashed.
-    xcrun simctl spawn "$PHONE" launchctl list | grep -q "$ID" || { echo "::error::Stash is not running on $tab ($look)"; exit 1; }
+    # (Read whole first: grep -q closing the pipe early fails the pipeline under pipefail.)
     xcrun simctl io "$PHONE" screenshot "$OUT/$look-$tab.png" 2> /dev/null
+    running=$(xcrun simctl spawn "$PHONE" launchctl list)
+    if [[ "$running" != *"$ID"* ]]; then
+      echo "::error::Stash is not running on $tab ($look)"
+      cp ~/Library/Logs/DiagnosticReports/Stash* "$OUT/" 2> /dev/null || true
+      exit 1
+    fi
   done
 done
 ls -l "$OUT"
