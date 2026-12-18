@@ -35,18 +35,19 @@ jobs:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
       - run: xcodegen generate
+      # Signed to run locally: the Keychain refuses an app with no signature at all.
       - name: Build for the simulator, with the tests
         id: build
         run: |
           set -o pipefail
           xcodebuild -project Stash.xcodeproj -scheme Stash -configuration Debug -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build-for-testing | grep -E 'error:|warning: .*\.swift|\.swift:.*warning:|BUILD|\*\*' | sort -u | tail -80
-      - name: Playback tests
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 CODE_SIGN_IDENTITY=- build-for-testing | grep -E 'error:|warning: .*\.swift|\.swift:.*warning:|BUILD|\*\*' | sort -u | tail -80
+      - name: Tests in the simulator
         run: |
           set -o pipefail
           PHONE=$(xcrun simctl list devices available | grep -E '^ +iPhone' | head -1 | grep -oE '[0-9A-F-]{36}')
           xcodebuild -project Stash.xcodeproj -scheme Stash -configuration Debug -destination "id=$PHONE" -derivedDataPath build \
-            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO test-without-building | grep -E "error:|Test Case|Executed|TEST|crash" | tail -60
+            ARCHS=arm64 CODE_SIGN_IDENTITY=- -parallel-testing-enabled NO test-without-building | grep -E "error:|Test Case|Executed|TEST|crash" | tail -60
       - name: Screenshots
         if: always() && steps.build.outcome == 'success'
         run: bash scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/Stash.app shots

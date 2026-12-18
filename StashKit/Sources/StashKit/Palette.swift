@@ -32,6 +32,10 @@ public struct Palette: Equatable, Sendable {
     public let glass, glassBorder, glassBorderBright: ARGB
     public let accent, onAccent: ARGB
 
+    // The same in light and dark.
+    public static let success = ARGB(0xFF10B981), warning = ARGB(0xFFF59E0B), error = ARGB(0xFFEF4444)
+    public static let spotify = ARGB(0xFF1DB954), youtube = ARGB(0xFFFF0033)
+
     public static let dark = Palette(
         background: ARGB(0xFF06060C), surface: ARGB(0xFF0D0D18), elevated: ARGB(0xFF1A1A2E),
         text: ARGB(0xFFE8E8F0), textSecondary: ARGB(0xFFA0A0B8), textTertiary: ARGB(0xFF606078),

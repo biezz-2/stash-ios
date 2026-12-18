@@ -1,0 +1,159 @@
+import StashKit
+import SwiftUI
+
+/// The Settings tab: a row for each page that exists so far (Android's SettingsHubScreen).
+struct SettingsPage: View {
+    @Environment(Accounts.self) private var accounts
+    @Environment(\.palette) private var palette
+    @State private var accountsOpen = UserDefaults.standard.string(forKey: "page") == "accounts"
+
+    var body: some View {
+        ScrollView {
+            Button { accountsOpen = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "person.fill").font(.system(size: 16)).foregroundStyle(Color(palette.textSecondary)).frame(width: 18)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Accounts & Sync").stashFont(.body)
+                        Text(summary).stashFont(.bodySmall).foregroundStyle(Color(palette.textSecondary))
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .medium)).foregroundStyle(Color(palette.textTertiary))
+                }
+                .multilineTextAlignment(.leading)
+                .padding(16)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .glassCard()
+            .padding(16)
+        }
+        .clearsChrome()
+        .navigationDestination(isPresented: $accountsOpen) { AccountsPage() }
+    }
+
+    private var summary: String {
+        let names = Service.allCases.filter { ![.signedOut, .connecting].contains(accounts.state($0)) }.map(\.name)
+        return names.isEmpty ? "Not connected" : names.joined(separator: ", ")
+    }
+}
+
+extension View {
+    /// Android's settings card: the glass ground with a hairline round it.
+    func glassCard() -> some View { modifier(GlassCard()) }
+}
+
+private struct GlassCard: ViewModifier {
+    @Environment(\.palette) private var palette
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16)
+        content.background(Color(palette.glass), in: shape).overlay { shape.strokeBorder(Color(palette.glassBorder)) }
+    }
+}
+
+/// Settings › Accounts & Sync (Android's SettingsAccountsScreen).
+struct AccountsPage: View {
+    @Environment(Accounts.self) private var accounts
+    @Environment(\.palette) private var palette
+    @Environment(\.dismiss) private var dismiss
+    @State private var signingIn = UserDefaults.standard.string(forKey: "signin").flatMap(Service.init)
+    @State private var disconnecting: Service?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                IconButton("chevron.left", "Back", size: 19) { dismiss() }
+                Text("Accounts & Sync").stashFont(.title).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 8)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Connections")
+                        .textCase(.uppercase)
+                        .stashFont(.section)
+                        .kerning(1)
+                        .foregroundStyle(Color(palette.accent))
+                        .padding(.horizontal, 4)
+                        .padding(.top, 18)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(Service.allCases) { card($0) }
+                }
+                .padding(.horizontal, 16)
+            }
+            .clearsChrome()
+        }
+        .background(Color(palette.background).ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .task { await accounts.check() }
+        .fullScreenCover(item: $signingIn) { service in
+            SignInPage(service: service, done: { secret in
+                signingIn = nil
+                Task { await accounts.connect(service, with: secret) }
+            }, cancel: { signingIn = nil })
+            .stashTheme()
+        }
+        .alert("Disconnect \(disconnecting?.name ?? "")?", isPresented: Binding { disconnecting != nil } set: { if !$0 { disconnecting = nil } }, presenting: disconnecting) { service in
+            Button("Cancel", role: .cancel) {}
+            Button("Disconnect", role: .destructive) { accounts.disconnect(service) }
+        } message: { service in
+            Text("Stash signs out of \(service.name) on this phone and stops syncing it.\n\nSongs you've already downloaded stay in your library, and you can reconnect any time.")
+        }
+        .alert(accounts.problem?.title ?? "", isPresented: Binding { accounts.problem != nil } set: { if !$0 { accounts.problem = nil } }, presenting: accounts.problem) { _ in
+            Button("OK") {}
+        } message: { Text($0.message) }
+    }
+
+    private func card(_ service: Service) -> some View {
+        let brand = Color(service == .spotify ? Palette.spotify : Palette.youtube)
+        let (status, color) = self.status(service)
+        return HStack(spacing: 12) {
+            Image(service == .spotify ? "BrandSpotify" : "BrandYouTubeMusic").resizable().frame(width: 27, height: 27).frame(width: 32, height: 32)
+                .foregroundStyle(brand)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(service.name).stashFont(.titleSmall)
+                Text(status).stashFont(.bodySmall).foregroundStyle(color).lineLimit(3)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            switch accounts.state(service) {
+            case .connecting: ProgressView().tint(brand)
+            case .signedOut: connect("Connect", service, brand)
+            case .connected: disconnect(service)
+            case .expired:
+                VStack(alignment: .trailing, spacing: 0) {
+                    connect("Reconnect", service, brand)
+                    disconnect(service)
+                }
+            }
+        }
+        .padding(16)
+        .glassCard()
+    }
+
+    private func status(_ service: Service) -> (String, Color) {
+        switch accounts.state(service) {
+        case .signedOut: ("Not connected", Color(palette.textSecondary))
+        case .connecting: ("Connecting...", Color(palette.textSecondary))
+        case .connected(let who): ("Connected as \(who.name)", Color(Palette.success))
+        case .expired(let who): ("Session expired for \(who.name). Reconnect to keep syncing.", Color(Palette.warning))
+        }
+    }
+
+    private func connect(_ title: String, _ service: Service, _ brand: Color) -> some View {
+        Button { signingIn = service } label: {
+            Text(title).stashFont(.bodyStrong).foregroundStyle(.white).padding(.horizontal, 20).frame(minHeight: 44).background(brand, in: Capsule())
+        }
+        .buttonStyle(Pressed())
+        .accessibilityLabel("\(title) \(service.name)")
+    }
+
+    private func disconnect(_ service: Service) -> some View {
+        Button { disconnecting = service } label: {
+            Text("Disconnect").stashFont(.bodyStrong).foregroundStyle(Color(Palette.error)).frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(Pressed())
+        .accessibilityLabel("Disconnect \(service.name)")
+    }
+}

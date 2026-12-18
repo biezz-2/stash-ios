@@ -36,9 +36,13 @@ shot dark-artist 5 -tab library -demo YES -chip artists -group 'Marlow Vane'
 shot dark-album 5 -tab library -demo YES -chip albums -group Switchboard
 shot dark-liked 5 -tab library -demo YES -chip liked
 shot dark-home 5 -tab home -demo YES
+shot dark-accounts 5 -tab settings -page accounts
+shot dark-signin-spotify 12 -tab settings -page accounts -signin spotify
+shot dark-signin-youtube 12 -tab settings -page accounts -signin youtubeMusic
 xcrun simctl ui "$PHONE" appearance light
 shot light-library 5 -tab library -demo YES
 shot light-player 5 -tab library -demo YES -sheet player
 shot light-settings 5 -tab settings -demo YES
+shot light-accounts 5 -tab settings -page accounts -demo YES -accounts YES
 shot light-after-restart 5 -tab library
 ls -l "$OUT"

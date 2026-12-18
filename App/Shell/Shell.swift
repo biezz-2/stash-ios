@@ -113,7 +113,11 @@ private struct TabRoot: View {
 
     var body: some View {
         Group {
-            if tab == .library { LibraryPage(openTab: openTab) } else { header }
+            switch tab {
+            case .library: LibraryPage(openTab: openTab)
+            case .settings: SettingsPage()
+            default: header
+            }
         }
         .background(Color(palette.background).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
