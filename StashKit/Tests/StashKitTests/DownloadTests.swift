@@ -9,7 +9,8 @@ private actor FakeYouTube {
     var answers: [String: (Int, String)] = [:]
     private(set) var asked: [String] = []
     private(set) var bodies: [JSON] = []
-    func set(_ key: String, _ status: Int = 200, _ body: String) { answers[key] = (status, body) }
+    func set(_ key: String, _ body: String) { answers[key] = (200, body) }
+    func set(_ key: String, _ status: Int, _ body: String) { answers[key] = (status, body) }
     func clear() { asked = []; bodies = [] }
 
     func answer(_ r: URLRequest) throws -> (Data, HTTPURLResponse) {
