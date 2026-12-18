@@ -54,6 +54,7 @@ private struct GlassCard: ViewModifier {
 struct AccountsPage: View {
     @Environment(Accounts.self) private var accounts
     @Environment(\.palette) private var palette
+    @Environment(\.album) private var album
     @Environment(\.dismiss) private var dismiss
     @State private var signingIn = UserDefaults.standard.string(forKey: "signin").flatMap(Service.init)
     @State private var disconnecting: Service?
@@ -73,7 +74,7 @@ struct AccountsPage: View {
                         .textCase(.uppercase)
                         .stashFont(.section)
                         .kerning(1)
-                        .foregroundStyle(Color(palette.accent))
+                        .foregroundStyle(album.ink)
                         .padding(.horizontal, 4)
                         .padding(.top, 18)
                         .accessibilityAddTraits(.isHeader)

@@ -14,11 +14,10 @@ struct SignInPage: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                Text("Sign in to \(service.name)").stashFont(.titleSmall).lineLimit(1).padding(.horizontal, 100)
+                Text("Sign in to \(service.name)").stashFont(.titleSmall).lineLimit(1).padding(.horizontal, 72)
                 HStack {
                     Button("Cancel", action: cancel)
                     Spacer()
-                    Button("Paste cookie") { pasting = true }
                 }
                 .stashFont(.body)
                 .padding(.horizontal, 16)
@@ -27,16 +26,16 @@ struct SignInPage: View {
             .background(Color(palette.surface))
             SignInWeb(service: service, loading: $loading, done: done)
                 .overlay(alignment: .top) { if loading { ProgressView().padding(24) } }
-            if service == .spotify {
-                // Spotify's bot check stops some phones: the way round it is always in sight.
-                HStack {
-                    Text("Sign-in blocked or not working?").stashFont(.bodySmall).foregroundStyle(Color(palette.textSecondary))
-                    Spacer()
-                    Button("Paste cookie instead") { pasting = true }.stashFont(.body).frame(minHeight: 44)
-                }
-                .padding(.horizontal, 16)
-                .background(Color(palette.surface))
+            // Spotify's bot check stops some phones: the way round it is always in sight. YouTube's page hides its sign-in.
+            HStack {
+                Text(service == .spotify ? "Sign-in blocked or not working?" : "Tap You, then Sign in.")
+                    .stashFont(.bodySmall)
+                    .foregroundStyle(Color(palette.textSecondary))
+                Spacer()
+                Button("Paste cookie instead") { pasting = true }.stashFont(.body).frame(minHeight: 44)
             }
+            .padding(.horizontal, 16)
+            .background(Color(palette.surface))
         }
         .background(Color(palette.surface).ignoresSafeArea())
         .alert("Connect \(service.name)", isPresented: $pasting) {

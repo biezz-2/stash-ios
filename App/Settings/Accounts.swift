@@ -67,7 +67,7 @@ final class Accounts {
     @ObservationIgnored private let store: SignInStore
     @ObservationIgnored private let identify: Identify
 
-    init(store: SignInStore = Keychain(), defaults: UserDefaults = .standard, identify: @escaping Identify = Accounts.ask) {
+    init(store: SignInStore = Keychain(), defaults: UserDefaults = .standard, identify: @escaping Identify = { try await Accounts.ask($0, $1) }) {
         self.store = store
         self.identify = identify
         // The Keychain outlives a deleted app: a fresh install starts signed out.
