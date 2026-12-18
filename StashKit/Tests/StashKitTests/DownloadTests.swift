@@ -29,8 +29,11 @@ final class YouTubeSoundTests: XCTestCase {
     private let youtube = FakeYouTube()
     private func sound(now: @escaping @Sendable () -> Date = { Date() }) -> YouTubeSound { YouTubeSound(send: { [youtube] in try await youtube.answer($0) }, now: now) }
 
-    private func fixture(_ name: String) throws -> String {
-        try String(contentsOf: XCTUnwrap(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures")), encoding: .utf8)
+    /// A recorded piece of a search, put back where YouTube has it: a "Songs" shelf, or a section for each row.
+    private func recorded(_ name: String) throws -> String {
+        let text = try String(contentsOf: XCTUnwrap(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures")), encoding: .utf8)
+        let sections = text.hasPrefix("[") ? text : #"[{"musicShelfRenderer":\#(text)}]"#
+        return #"{"contents":{"tabbedSearchResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":\#(sections)}}}}]}}}"#
     }
     private func wanted(_ title: String, _ artist: String, _ ms: Int = 0, service: String = "spotify", id: String = "s") -> SyncedSong {
         SyncedSong(id: 1, service: service, song: RemoteTrack(id: id, title: title, artists: [artist], durationMs: ms), trackID: nil)
@@ -49,21 +52,23 @@ final class YouTubeSoundTests: XCTestCase {
     private static func refused(_ status: String, _ why: String) -> String { #"{"playabilityStatus":{"status":"\#(status)","reason":"\#(why)"}}"# }
 
     func testRecordedSearchesAreRead() throws {
-        for name in ["search_songs_shelf_live", "search_flat_live_rows"] {
-            let songs = YouTubeSound.songs(try XCTUnwrap(JSON(Data(fixture(name).utf8))))
-            XCTAssertGreaterThan(songs.count, 1, name)
-            for s in songs {
-                XCTAssertTrue(YouTubeSound.isVideo(s.id), s.id)
-                XCTAssertFalse(s.title.isEmpty)
-                XCTAssertFalse(s.artists.isEmpty, "\(name): \(s.title)")
-                XCTAssertGreaterThan(s.durationMs, 20_000, "\(name): \(s.title)")
-                XCTAssertFalse(s.artists.contains { $0.contains("•") || $0.contains(":") || ["Song", "Video"].contains($0) }, "\(s.artists)")
-            }
-        }
+        func read(_ name: String) throws -> [RemoteTrack] { YouTubeSound.songs(try XCTUnwrap(JSON(Data(recorded(name).utf8)))) }
+        let shelf = try read("search_songs_shelf_live")
+        XCTAssertEqual(shelf.map(\.id), ["Ba1mzFtR_Zk", "jXX93PprOMQ", "-fKJLtBYCAo", "JRW5TbVApFw", "L3HuPWCaIrU"])
+        XCTAssertEqual(shelf.map(\.artists), [["Insaneintherainmusic"], ["The Deku Trio", "GameChops", "Unplugged"], ["Nuovi Venti Saxophone Quartet"], ["JAŸ-Z"],
+                                              ["Yeahman", "Hajna", "Mina Shankha"]])
+        // "4:44" is an album there, not a length.
+        XCTAssertEqual(shelf.map(\.album), ["Mii Channel Theme", "Mii Channel Jazz", "Nuovi Venti Saxophone Quartet", "4:44", "Ostriconi (Remixes)"])
+        XCTAssertEqual(shelf.map(\.durationMs), [313_000, 163_000, 81_000, 232_000, 362_000])
+        // Signed out, rows carry no length. A listener's upload and a podcast are left out.
+        let flat = try read("search_flat_live_rows")
+        XCTAssertEqual(flat.map(\.id), ["Ba1mzFtR_Zk", "jXX93PprOMQ"])
+        XCTAssertEqual(flat.map(\.artists), [["Insaneintherainmusic"], ["The Deku Trio", "GameChops", "Unplugged"]])
+        XCTAssertEqual(flat.map(\.durationMs), [0, 0])
     }
 
     func testASongIsFoundInARecordedSearch() async throws {
-        let text = try fixture("search_songs_shelf_live"), listed = YouTubeSound.songs(try XCTUnwrap(JSON(Data(text.utf8))))
+        let text = try recorded("search_songs_shelf_live"), listed = YouTubeSound.songs(try XCTUnwrap(JSON(Data(text.utf8))))
         await youtube.set("search", text)
         await youtube.set("search all", "{}")
         let sound = sound(), first = try XCTUnwrap(listed.first)

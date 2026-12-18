@@ -125,6 +125,8 @@ public actor YouTubeSound {
         for run in runs { if run["text"]?.string == " • " { groups.append([]) } else { groups[groups.count - 1].append(run) } }
         func page(_ run: JSON) -> String { run["navigationEndpoint"]?["browseEndpoint"]?["browseId"]?.text ?? "" }
         func words(_ group: [JSON]) -> String { group.compactMap { $0["text"]?.string }.joined() }
+        // Not every row carries its kind: a podcast says so in words, a listener's upload links to their channel.
+        if words(groups[0]) == "Episode" || runs.contains(where: { !$0.all(["pageType"]).filter { $0.text == "MUSIC_PAGE_TYPE_USER_CHANNEL" }.isEmpty }) { return nil }
         if groups[0].count == 1, ["Song", "Video", "Music video"].contains(words(groups[0])) { groups.removeFirst() }
         let named = groups.first { $0.contains { page($0).hasPrefix("UC") || page($0).hasPrefix("MPLAUC") } } ?? groups.first ?? []
         song.artists = named.compactMap { $0["text"]?.text }.filter { !["&", ",", "x"].contains($0) }
