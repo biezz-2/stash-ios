@@ -155,6 +155,7 @@ final class DownloadsTests: XCTestCase {
         downloads.start()
         try await wait(for: "three under way") { downloads.active.filter { $0.progress == 0.5 }.count == 3 }
         XCTAssertEqual(downloads.summary, "3 downloading · 1 waiting")
+        XCTAssertEqual(downloads.waiting.map(\.song.song.id), ["d"], "those under way aren't next as well")
         downloads.pause()
         await downloads.finish()
         XCTAssertEqual(downloads.summary, "4 waiting · Paused")

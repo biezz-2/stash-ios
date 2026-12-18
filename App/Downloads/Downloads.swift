@@ -100,7 +100,7 @@ final class Downloads {
         run = Task {
             // Half a minute or so more when the app is left; iOS ends an app that doesn't give it back.
             var background = UIBackgroundTaskIdentifier.invalid
-            func giveBack() {
+            @MainActor func giveBack() {
                 UIApplication.shared.endBackgroundTask(background)
                 background = .invalid
             }
@@ -165,7 +165,9 @@ final class Downloads {
         guard let queue else { return }
         do {
             let (counts, next, last) = (try await queue.counts(), try await queue.waiting(), try await queue.ended())
-            (waitingCount, failedCount, waiting, ended) = (counts.waiting, counts.failed, next, last)
+            // One may have been taken up since the queue was read.
+            let busy = Set(active.map(\.id))
+            (waitingCount, failedCount, waiting, ended) = (counts.waiting, counts.failed, next.filter { !busy.contains($0.id) }, last)
         } catch { library.message = "The downloads couldn't be read. \(error)" }
     }
 
@@ -210,6 +212,7 @@ final class Downloads {
                 return
             }
             active.append(Active(item: item))
+            waiting.removeAll { $0.id == item.id }
             let work = Task { await download(item, queue) }
             works[item.id] = work
             // Stopped between the two lines above and the last look.
