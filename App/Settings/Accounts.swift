@@ -124,6 +124,12 @@ final class Accounts {
         }
     }
 
+    /// The service, signed in. Nil when it isn't connected, or its sign-in no longer works.
+    func client(_ service: Service) -> (any MusicService)? {
+        guard let signIn = signIns[service], !signIn.expired else { return nil }
+        return try? Self.client(service, signIn.secret)
+    }
+
     private func keep(_ signIn: SignIn, for service: Service) throws {
         try store.save(JSONEncoder().encode(signIn), as: service.rawValue)
         signIns[service] = signIn
@@ -151,7 +157,9 @@ final class Accounts {
         return URLSession(configuration: c)
     }()
 
-    nonisolated static func ask(_ service: Service, _ secret: String) async throws -> AccountProfile {
+    nonisolated static func ask(_ service: Service, _ secret: String) async throws -> AccountProfile { try await client(service, secret).profile() }
+
+    nonisolated private static func client(_ service: Service, _ secret: String) throws -> any MusicService {
         let send: Send = { request in
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw ServiceProblem.unreadable }
@@ -162,10 +170,10 @@ final class Accounts {
             // Pasted with its name, or with a line break inside: not a cookie value.
             let value = secret.hasPrefix("sp_dc=") ? String(secret.dropFirst(6)) : secret
             guard !value.contains(where: { $0.isWhitespace || $0 == ";" }) else { throw ServiceProblem.signedOut }
-            return try await SpotifyClient(cookie: value, send: send).profile()
+            return SpotifyClient(cookie: value, send: send)
         case .youtubeMusic:
             guard let cookies = YouTubeCookies(secret) else { throw ServiceProblem.signedOut }
-            return try await YouTubeMusicClient(cookies: cookies, send: send).profile()
+            return YouTubeMusicClient(cookies: cookies, send: send)
         }
     }
 }

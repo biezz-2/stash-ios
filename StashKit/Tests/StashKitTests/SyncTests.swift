@@ -17,6 +17,7 @@ private actor FakeService: MusicService {
     func set(_ change: @Sendable (isolated FakeService) -> Void) { change(self) }
     func clearRead() { read = [] }
 
+    func profile() -> AccountProfile { AccountProfile(id: "a", name: "A") }
     func playlists() throws -> Remote<RemotePlaylist> { if let failure { throw failure }; return lists }
     func mixes() -> Remote<RemotePlaylist> { mixed }
     func likedSongs() -> Remote<RemoteTrack> { read.append("liked"); return liked }
@@ -130,8 +131,34 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(try titles("liked"), ["new", "a", "b"])
         let untouched = await two.read
         XCTAssertEqual(untouched, [])
-        try store.forget(service: "s")
-        XCTAssertEqual(try store.playlists().map(\.service), ["y"])
+    }
+
+    func testAPlaylistPickedLaterIsReadWithoutReadingTheRestAgain() async throws {
+        let service = FakeService([RemotePlaylist(id: "p", name: "P"), RemotePlaylist(id: "q", name: "Q"), RemotePlaylist(id: "r", name: "R")])
+        let a = whole(["a"]), b = whole(["b", "c"])
+        await service.set { $0.songs = ["p": a, "q": b] }
+        _ = try await syncer.sync(service, named: "s")
+        try turnOn("p")
+        _ = try await syncer.sync(service, named: "s")
+        await service.clearRead()
+        try turnOn("q")
+        try turnOn("r")
+        let report = try await syncer.readNew(service, named: "s")
+        let read = await service.read
+        XCTAssertEqual(read, ["q", "r"], "one that can't be read is tried once, not for ever")
+        XCTAssertEqual(report.newSongs, 2)
+        XCTAssertEqual(report.troubled, ["R"])
+        XCTAssertEqual(try titles("q"), ["b", "c"])
+    }
+
+    func testAStoppedSyncKeepsWhatItHad() async throws {
+        let service = FakeService([RemotePlaylist(id: "p", name: "P")])
+        _ = try await syncer.sync(service, named: "s")
+        try turnOn("p")
+        let syncer = syncer!
+        let task = Task { try await syncer.sync(service, named: "s") { _ in withUnsafeCurrentTask { $0?.cancel() } } }
+        do { _ = try await task.value; XCTFail("it was stopped") } catch is CancellationError {}
+        XCTAssertEqual(try store.playlists().map(\.ref), ["liked", "p"])
     }
 
     func testTroubleIsToldApart() async throws {

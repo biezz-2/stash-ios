@@ -1,7 +1,11 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// A library on a service Stash can sync.
 public protocol MusicService: Sendable {
+    func profile() async throws -> AccountProfile
     func playlists() async throws -> Remote<RemotePlaylist>
     func mixes() async throws -> Remote<RemotePlaylist>
     func likedSongs() async throws -> Remote<RemoteTrack>
@@ -33,6 +37,14 @@ public actor Syncer {
         self.now = now
     }
 
+    // MARK: The library, read and changed off the main thread
+
+    public func playlists() throws -> [Playlist] { try store.playlists() }
+    public func songs(in playlist: Int64) throws -> [SyncedSong] { try store.songs(in: playlist) }
+    public func setOn(_ playlists: [Int64], _ on: Bool) throws { for p in playlists { try store.setOn(p, on) } }
+
+    // MARK: Syncing
+
     /// Lists a service's playlists and mixes, then reads the songs of those switched on. New ones start switched off: the listener
     /// picks what to keep. Throws only when the library can't be written, or the sync is cancelled.
     public func sync(_ service: any MusicService, named name: String, progress: @Sendable (Progress) async -> Void = { _ in }) async throws -> SyncReport {
@@ -51,29 +63,41 @@ public actor Syncer {
             try store.list(Remote([RemotePlaylist(id: "liked", name: "Liked Songs")], isComplete: true), kind: .liked, of: name, at: date)
             report.newPlaylists += try store.list(own, kind: .playlist, of: name, at: date)
             report.newPlaylists += try store.list(mixes, kind: .mix, of: name, at: date)
-
             let revisions = Dictionary((playlists.items + mixes.items).compactMap { p in p.revision.map { (p.id, $0) } }, uniquingKeysWith: { a, _ in a })
-            let wanted = try store.playlists().filter { $0.service == name && $0.isOn }
-            for (n, playlist) in wanted.enumerated() {
-                await progress(.reading(name: playlist.name, done: n, total: wanted.count))
-                try Task.checkCancellation()
-                // Unchanged since it was last read whole.
-                if let revision = revisions[playlist.ref], try store.revision(of: playlist.id) == revision { continue }
-                do {
-                    let read = playlist.kind == .liked ? try await liked(service, playlist) : try await service.tracks(of: playlist.ref)
-                    report.newSongs += try store.fill(playlist, with: read, at: now())
-                    if !read.isComplete { report.troubled.append(playlist.name) }
-                } catch let error where !(error is DatabaseError) {
-                    try Self.stop(on: error)
-                    report.troubled.append(playlist.name)
-                }
-            }
-        } catch let error as ServiceProblem {
-            report.problem = error
-        } catch is URLError {
-            report.isOffline = true
-        }
+            try await readSongs(of: service, named: name, revisions: revisions, report: &report, progress: progress)
+        } catch { try Self.file(error, in: &report) }
         return report
+    }
+
+    /// Reads only the playlists that were switched on and have never been read, right after the listener picked them.
+    public func readNew(_ service: any MusicService, named name: String, progress: @Sendable (Progress) async -> Void = { _ in }) async throws -> SyncReport {
+        var report = SyncReport()
+        do { try await readSongs(of: service, named: name, revisions: nil, report: &report, progress: progress) } catch { try Self.file(error, in: &report) }
+        return report
+    }
+
+    /// Asks the library again after each playlist, so one switched on meanwhile is read too. No [revisions]: only those never read.
+    private func readSongs(of service: any MusicService, named name: String, revisions: [String: String]?, report: inout SyncReport,
+                           progress: @Sendable (Progress) async -> Void) async throws {
+        var done = Set<Int64>()
+        while true {
+            let left = try store.playlists().filter { $0.service == name && $0.isOn && !done.contains($0.id) && (revisions != nil || $0.syncedAt == nil) }
+            guard let playlist = left.first else { return }
+            await progress(.reading(name: playlist.name, done: done.count, total: done.count + left.count))
+            try Task.checkCancellation()
+            done.insert(playlist.id)
+            // Unchanged since it was last read whole.
+            if let revision = revisions?[playlist.ref], try store.revision(of: playlist.id) == revision { continue }
+            do {
+                let read = playlist.kind == .liked ? try await liked(service, playlist) : try await service.tracks(of: playlist.ref)
+                try Task.checkCancellation()
+                report.newSongs += try store.fill(playlist, with: read, at: now())
+                if !read.isComplete { report.troubled.append(playlist.name) }
+            } catch let error where !(error is DatabaseError) {
+                try Self.stop(on: error)
+                report.troubled.append(playlist.name)
+            }
+        }
     }
 
     /// Liked Songs in an order that holds still from one sync to the next.
@@ -83,7 +107,20 @@ public actor Syncer {
         return read
     }
 
+    /// Throws when there is no point in asking for anything else: signed out, told to slow down, offline or stopped.
     private static func stop(on error: Error) throws {
-        if error as? ServiceProblem == .signedOut || error is CancellationError || Task.isCancelled { throw error }
+        if Task.isCancelled { throw CancellationError() }
+        if [.signedOut, .refused(429)].contains(error as? ServiceProblem) || error is CancellationError { throw error }
+        if (error as? URLError)?.code == .notConnectedToInternet { throw error }
+    }
+
+    /// What ended a sync: the service's trouble goes in its report, anything else is thrown on.
+    private static func file(_ error: Error, in report: inout SyncReport) throws {
+        if Task.isCancelled { throw CancellationError() }
+        switch error {
+        case let problem as ServiceProblem: report.problem = problem
+        case is URLError: report.isOffline = true
+        default: throw error
+        }
     }
 }

@@ -11,6 +11,8 @@ public struct Playlist: Identifiable, Hashable, Sendable {
     public let artURL: String?
     /// Its songs here once it has been read; before that, as many as the service says it has.
     public let count: Int
+    /// How many of them have their file on this phone.
+    public let onPhone: Int
     /// Switched on: its songs are kept up to date, and downloaded.
     public let isOn: Bool
     public let syncedAt: Date?
@@ -32,12 +34,13 @@ extension LibraryStore {
     public func playlists() throws -> [Playlist] {
         try db.query("""
             SELECT id, service, ref, name, kind, art_url, is_on, synced_at,
-                CASE WHEN synced_at IS NULL THEN listed_count ELSE (SELECT COUNT(*) FROM playlist_songs WHERE playlist_id = playlists.id) END
+                CASE WHEN synced_at IS NULL THEN listed_count ELSE (SELECT COUNT(*) FROM playlist_songs WHERE playlist_id = playlists.id) END,
+                (SELECT COUNT(*) FROM playlist_songs p JOIN songs s ON s.id = p.song_id WHERE p.playlist_id = playlists.id AND s.track_id IS NOT NULL)
             FROM playlists WHERE is_gone = 0
             ORDER BY service, CASE kind WHEN 'liked' THEN 0 WHEN 'playlist' THEN 1 ELSE 2 END, id
             """) { r in
             Playlist(id: r.int(0), service: r.text(1) ?? "", ref: r.text(2) ?? "", name: r.text(3) ?? "", kind: r.text(4).flatMap(Playlist.Kind.init) ?? .playlist,
-                     artURL: r.text(5), count: Int(r.int(8)), isOn: r.int(6) == 1, syncedAt: r.real(7).map(Date.init(timeIntervalSince1970:)))
+                     artURL: r.text(5), count: Int(r.int(8)), onPhone: Int(r.int(9)), isOn: r.int(6) == 1, syncedAt: r.real(7).map(Date.init(timeIntervalSince1970:)))
         }
     }
 
@@ -55,14 +58,6 @@ extension LibraryStore {
 
     public func setOn(_ playlist: Int64, _ on: Bool) throws {
         try db.run("UPDATE playlists SET is_on = ? WHERE id = ?", [.int(on ? 1 : 0), .int(playlist)])
-    }
-
-    /// Takes a service's playlists out, when its account is disconnected. Songs already downloaded stay in the library.
-    public func forget(service: String) throws {
-        try db.transaction {
-            try db.run("DELETE FROM playlists WHERE service = ?", [.text(service)])
-            try db.run("DELETE FROM songs WHERE service = ?", [.text(service)])
-        }
     }
 
     // MARK: What a sync brings

@@ -23,10 +23,10 @@ final class Database {
 
     init(path: String) throws {
         guard sqlite3_open(path, &handle) == SQLITE_OK else { throw failure() }
-        try run("PRAGMA journal_mode = WAL")
-        try run("PRAGMA foreign_keys = ON")
         // A sync writes over a connection of its own: wait for it, up to 5 seconds, instead of failing.
         try run("PRAGMA busy_timeout = 5000")
+        try run("PRAGMA journal_mode = WAL")
+        try run("PRAGMA foreign_keys = ON")
     }
 
     deinit { sqlite3_close_v2(handle) }
