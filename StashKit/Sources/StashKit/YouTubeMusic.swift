@@ -1,0 +1,90 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// A signed-in YouTube session's cookies, and the signature its requests carry (Android's YouTubeCookieHelper).
+public struct YouTubeCookies: Equatable, Sendable {
+    public let header: String
+    let sapisid: String
+
+    /// Nil when the cookies aren't those of a signed-in session.
+    public init?(_ header: String) {
+        let header = header.trimmingCharacters(in: .whitespacesAndNewlines)
+        var values: [String: String] = [:]
+        for pair in header.split(separator: ";") {
+            let parts = pair.split(separator: "=", maxSplits: 1)
+            if parts.count == 2 { values[parts[0].trimmingCharacters(in: .whitespaces)] = parts[1].trimmingCharacters(in: .whitespaces) }
+        }
+        guard let id = values["SAPISID"] ?? values["__Secure-3PAPISID"], !id.isEmpty, !header.contains(where: \.isNewline) else { return nil }
+        self.header = header
+        sapisid = id
+    }
+
+    func authorization(at date: Date) -> String {
+        let seconds = Int(date.timeIntervalSince1970)
+        return "SAPISIDHASH \(seconds)_\(SHA1.hex("\(seconds) \(sapisid) https://music.youtube.com"))"
+    }
+}
+
+/// YouTube Music's own web API, spoken to with the user's sign-in, as Android's InnerTubeClient.
+public actor YouTubeMusicClient {
+    private let cookies: YouTubeCookies
+    private let send: Send
+    private let now: @Sendable () -> Date
+    private var visitor: String?
+
+    public init(cookies: YouTubeCookies, send: @escaping Send, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.cookies = cookies
+        self.send = send
+        self.now = now
+    }
+
+    /// The account's own profile, or the one it has picked. Throws `signedOut` when YouTube doesn't take the sign-in.
+    public func profile() async throws -> AccountProfile {
+        let answer = try await post("account/accounts_list")
+        let items = answer.all(["accountItem", "accountItemRenderer"])
+        guard let item = items.first(where: { $0["isSelected"]?.isTrue ?? false }) ?? items.first, let name = Self.text(item["accountName"]) else {
+            throw ServiceProblem.signedOut
+        }
+        return AccountProfile(id: Self.text(item["channelHandle"]) ?? Self.text(item["accountByline"]) ?? "", name: name)
+    }
+
+    /// Posts to one of the API's actions; [fields] go beside the context every request carries.
+    func post(_ action: String, _ fields: [String: Any] = [:]) async throws -> JSON {
+        let date = now()
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "yyyyMMdd"
+        let version = "1.\(day.string(from: date)).01.00"
+        var client: [String: Any] = ["clientName": "WEB_REMIX", "clientVersion": version, "hl": "en", "gl": "US"]
+        if let visitor { client["visitorData"] = visitor }
+        var body = fields
+        body["context"] = ["client": client, "user": [String: Any]()] as [String: Any]
+
+        var r = URLRequest(url: URL(string: "https://music.youtube.com/youtubei/v1/\(action)?prettyPrint=false")!, timeoutInterval: 15)
+        r.httpMethod = "POST"
+        r.httpShouldHandleCookies = false
+        r.httpBody = try JSONSerialization.data(withJSONObject: body)
+        for (name, value) in ["Content-Type": "application/json", "Cookie": cookies.header, "Authorization": cookies.authorization(at: date),
+                              "Origin": "https://music.youtube.com", "Referer": "https://music.youtube.com/", "X-Goog-AuthUser": "0",
+                              "X-YouTube-Client-Name": "67", "X-YouTube-Client-Version": version,
+                              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"] {
+            r.setValue(value, forHTTPHeaderField: name)
+        }
+        if let visitor { r.setValue(visitor, forHTTPHeaderField: "X-Goog-Visitor-Id") }
+        let (data, response) = try await send(r)
+        if response.statusCode == 401 { throw ServiceProblem.signedOut }
+        guard (200..<300).contains(response.statusCode) else { throw ServiceProblem.refused(response.statusCode) }
+        guard let json = JSON(data) else { throw ServiceProblem.unreadable }
+        if visitor == nil { visitor = json["responseContext"]?["visitorData"]?.text }
+        return json
+    }
+
+    /// YouTube writes a text as `simpleText` or as `runs`.
+    static func text(_ value: JSON?) -> String? {
+        if let simple = value?["simpleText"]?.text { return simple }
+        let joined = (value?["runs"]?.array ?? []).compactMap { if case .string(let s)? = $0["text"] { s } else { nil } }.joined()
+        return JSON.string(joined).text
+    }
+}
