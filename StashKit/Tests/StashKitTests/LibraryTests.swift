@@ -48,19 +48,39 @@ final class LibraryTests: XCTestCase {
         XCTAssertTrue(tagsFromFileName("track01.mp3") == ("track01", "Unknown artist"))
     }
 
+    private func little(_ n: Int) -> [UInt8] { [UInt8(n & 0xFF), UInt8(n >> 8 & 0xFF), UInt8(n >> 16 & 0xFF), UInt8(n >> 24 & 0xFF)] }
+    private func big(_ n: Int) -> [UInt8] { Array(little(n).reversed()) }
+    private func block(_ kind: UInt8, _ body: [UInt8], last: Bool = false) -> [UInt8] {
+        var out: [UInt8] = [last ? kind | 0x80 : kind]
+        out += big(body.count)[1...]
+        out += body
+        return out
+    }
+
     func testFlacTags() throws {
-        func little(_ n: Int) -> [UInt8] { (0..<4).map { UInt8(n >> ($0 * 8) & 0xFF) } }
-        func big(_ n: Int) -> [UInt8] { little(n).reversed() }
-        func block(_ kind: UInt8, _ body: [UInt8], last: Bool = false) -> [UInt8] { [kind | (last ? 0x80 : 0)] + big(body.count).dropFirst() + body }
         let comments = ["title=Nude", "ARTIST=Radiohead", "ARTIST=Guest", "ALBUM=In=Rainbows", "junk"]
-        let tags = little(3) + Array("lib".utf8) + little(comments.count) + comments.flatMap { little($0.utf8.count) + Array($0.utf8) }
-        let picture = big(3) + big(9) + Array("image/png".utf8) + big(0) + [UInt8](repeating: 0, count: 16) + big(3) + [1, 2, 3]
-        let file = Array("fLaC".utf8) + block(0, [UInt8](repeating: 0, count: 34)) + block(4, tags) + block(6, picture, last: true) + [9, 9]
+        var tags = little(3)
+        tags += Array("lib".utf8)
+        tags += little(comments.count)
+        for c in comments { tags += little(c.utf8.count); tags += Array(c.utf8) }
+        var picture = big(3)
+        picture += big(9)
+        picture += Array("image/png".utf8)
+        picture += big(0)
+        picture += [UInt8](repeating: 0, count: 16)
+        picture += big(3)
+        picture += [1, 2, 3]
+        var file = Array("fLaC".utf8)
+        file += block(0, [UInt8](repeating: 0, count: 34))
+        file += block(4, tags)
+        file += block(6, picture, last: true)
+        file += [9, 9]
         let t = try XCTUnwrap(FlacTags(Data(file)))
         XCTAssertEqual(t.title, "Nude"); XCTAssertEqual(t.artist, "Radiohead, Guest"); XCTAssertEqual(t.album, "In=Rainbows"); XCTAssertEqual(t.cover, Data([1, 2, 3]))
         XCTAssertNil(FlacTags(Data("ID3 something".utf8)))
         for n in 9..<file.count { _ = FlacTags(Data(file[0..<n])) } // cut anywhere: no crash
-        let lying = Array("fLaC".utf8) + block(4, [0xFF, 0xFF, 0xFF, 0xFF], last: true)
+        var lying = Array("fLaC".utf8)
+        lying += block(4, [0xFF, 0xFF, 0xFF, 0xFF], last: true)
         XCTAssertNil(try XCTUnwrap(FlacTags(Data(lying))).title)
     }
 }
