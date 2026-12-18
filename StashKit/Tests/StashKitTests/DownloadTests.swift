@@ -165,9 +165,14 @@ final class DownloadQueueTests: XCTestCase {
         let names = try await queue.waiting().map(\.playlist)
         XCTAssertEqual(names, ["P", "P", "Q"])
 
-        let next = try await queue.next(besides: []), a = try XCTUnwrap(next)
-        let second = try await queue.next(besides: [a.id])
-        XCTAssertEqual([a.song.song.id, second?.song.song.id], ["a", "b"])
+        let next = try await queue.next(), a = try XCTUnwrap(next)
+        let second = try await queue.next(), b = try XCTUnwrap(second)
+        XCTAssertEqual([a.song.song.id, b.song.song.id], ["a", "b"])
+        ids = try await waiting()
+        XCTAssertEqual(ids, ["c"])
+        await queue.release(b.id)
+        ids = try await waiting()
+        XCTAssertEqual(ids, ["b", "c"])
         let added = try await queue.finish(a.id, with: track("Song a", "1.m4a"))
         XCTAssertNotNil(added)
         let again = try await queue.finish(a.id, with: track("Song a", "2.m4a"))
@@ -208,7 +213,7 @@ final class DownloadQueueTests: XCTestCase {
 
     func testADeletedSongIsNotDownloadedBack() async throws {
         try turn("p", true)
-        let first = try await queue.next(besides: []), a = try XCTUnwrap(first)
+        let first = try await queue.next(), a = try XCTUnwrap(first)
         let added = try await queue.finish(a.id, with: track("Song a", "1.m4a"))
         try store.remove(XCTUnwrap(added).id)
         let ids = try await waiting(), ended = try await queue.ended()
@@ -220,7 +225,7 @@ final class DownloadQueueTests: XCTestCase {
         let mine = try store.add(track("Song A (2011 Remaster)", "mine.flac"))
         _ = try store.add(track("Song b (Live)", "live.flac"))
         try turn("p", true)
-        let next = try await queue.next(besides: [])
+        let next = try await queue.next()
         XCTAssertEqual(next?.song.song.id, "b", "a live take isn't the song")
         XCTAssertEqual(try store.songs(in: store.playlists()[0].id).map(\.trackID), [mine.id, nil, mine.id])
     }

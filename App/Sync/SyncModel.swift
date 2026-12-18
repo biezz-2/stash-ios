@@ -33,6 +33,8 @@ final class SyncModel {
     /// Something was picked while a sync was running: look once more when it ends.
     @ObservationIgnored private var pickedMeanwhile = false
     @ObservationIgnored private let isOnWifi: () async -> Bool
+    /// Told when what should be on this phone may have changed.
+    @ObservationIgnored var onChange: () -> Void = {}
     /// When Auto-sync last tried, so a service that's down isn't asked each time the app is opened.
     @ObservationIgnored private var lastTry = Date.distantPast
 
@@ -79,6 +81,7 @@ final class SyncModel {
         guard let syncer else { return }
         do { try await syncer.setOn(ids, on) } catch { trouble = "That couldn't be saved. \(error)" }
         await load()
+        onChange()
         guard on, picked.contains(where: { $0.syncedAt == nil }) else { return }
         if isSyncing { pickedMeanwhile = true } else { run(onlyPicked: true) }
     }
@@ -128,6 +131,7 @@ final class SyncModel {
                 try? await syncer.record(run)
             }
             phase = nil
+            onChange()
             UIApplication.shared.endBackgroundTask(background)
             if pickedMeanwhile, !stopped { run(onlyPicked: true) }
         }

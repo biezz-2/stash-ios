@@ -7,6 +7,7 @@ import FoundationNetworking
 public struct SoundFile: Equatable, Sendable {
     public let url: URL
     public let length: Int?
+    public init(url: URL, length: Int?) { self.url = url; self.length = length }
     /// YouTube's servers slow down a request for a whole file that doesn't say which bytes it wants.
     public var request: URLRequest {
         var r = URLRequest(url: url, timeoutInterval: 60)

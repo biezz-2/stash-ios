@@ -1,3 +1,4 @@
+import AVFoundation
 import StashKit
 import SwiftUI
 
@@ -7,6 +8,7 @@ struct StashApp: App {
     @State private var player: Player
     @State private var accounts: Accounts
     @State private var sync: SyncModel
+    @State private var downloads: Downloads
     @Environment(\.scenePhase) private var scene
 
     init() {
@@ -21,7 +23,15 @@ struct StashApp: App {
         _accounts = State(initialValue: accounts)
         let sync = SyncModel(folder: library.folder, accounts: accounts, client: client)
         _sync = State(initialValue: sync)
-        AutoSync.register(sync)
+        #if DEBUG
+        let downloads = DebugLaunch.downloads(library) ?? Downloads(library: library)
+        #else
+        let downloads = Downloads(library: library)
+        #endif
+        _downloads = State(initialValue: downloads)
+        sync.onChange = { downloads.start() }
+        downloads.onArrival = { Task { await sync.load() } }
+        AutoSync.register(sync, downloads)
     }
 
     var body: some Scene {
@@ -33,9 +43,12 @@ struct StashApp: App {
                 .environment(player)
                 .environment(accounts)
                 .environment(sync)
+                .environment(downloads)
                 .onChange(of: scene, initial: true) { _, now in
                     switch now {
-                    case .active: Task { await sync.catchUp() }
+                    case .active:
+                        downloads.start()
+                        Task { await sync.catchUp() }
                     // Asked again each time: iOS forgets a request once it has been used.
                     case .background: AutoSync.plan(sync.schedule)
                     default: break
@@ -44,6 +57,11 @@ struct StashApp: App {
                 #if DEBUG
                 .task { await DebugLaunch.run(library, player, sync) }
                 #endif
+        }
+        // iOS woke Stash because files have come in: time to file them and ask for the next ones.
+        .backgroundTask(.urlSession(Fetcher.id)) {
+            await Fetcher.shared.delivered()
+            try? await Task.sleep(for: .seconds(15))
         }
     }
 }
@@ -71,6 +89,26 @@ enum DebugLaunch {
     static func client() -> ((Service) -> (any MusicService)?)? {
         guard let how = pretend else { return nil }
         return { PretendService(service: $0, isSlow: how == "slow") }
+    }
+
+    /// Downloads that ask nobody: four songs come in, one can't be found, and the rest stay partway.
+    static func downloads(_ library: Library) -> Downloads? {
+        // Every screenshot names its tab. None of them may look for the made-up songs on the real YouTube.
+        guard UserDefaults.standard.string(forKey: "tab") != nil else { return nil }
+        let comesIn = pretend != nil
+        return Downloads(library: library, sound: { song in
+            if song.song.id.hasSuffix("3") { throw SoundProblem.noMatch }
+            return SoundFile(url: URL(string: "https://stash.invalid/\(song.id)")!, length: nil)
+        }, fetch: { request, progress in
+            await progress(0.4)
+            if !comesIn || (Int(request.url!.lastPathComponent) ?? 9) > 5 { try await Task.sleep(for: .seconds(600)) }
+            let file = URL.temporaryDirectory.appending(path: UUID().uuidString + ".m4a")
+            let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+            let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 88_200)!
+            silence.frameLength = 88_200
+            try AVAudioFile(forWriting: file, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1]).write(from: silence)
+            return file
+        }, watchesNetwork: false)
     }
 
     private static func pretendSync(_ sync: SyncModel) async {

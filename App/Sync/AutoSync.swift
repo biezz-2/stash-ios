@@ -10,18 +10,21 @@ enum AutoSync {
     private static let id = "app.stashfm.ios.sync"
 
     /// Must happen before the app has finished launching.
-    static func register(_ sync: SyncModel) {
+    static func register(_ sync: SyncModel, _ downloads: Downloads) {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
             MainActor.assumeIsolated {
                 let work = Task {
                     plan(sync.schedule)
                     await sync.catchUp()
                     await sync.finish()
+                    // Whatever iOS's time allows; the rest waits for the next time.
+                    await downloads.finish()
                     task.setTaskCompleted(success: !Task.isCancelled)
                 }
                 task.expirationHandler = {
                     Task { @MainActor in
                         sync.stop()
+                        downloads.suspend()
                         work.cancel()
                     }
                 }

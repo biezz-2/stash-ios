@@ -31,6 +31,8 @@ final class Library {
         }
     }
 
+    var musicFiles: MusicFiles { files }
+
     func fileURL(_ track: Track) -> URL { files.music(track.fileName) }
 
     /// Copies audio files into the library. Songs already here are skipped, and files iOS can't play are counted.
@@ -57,6 +59,9 @@ final class Library {
         if unreadable > 0 { parts.append("\(unreadable) couldn't be read") }
         message = parts.joined(separator: " · ")
     }
+
+    /// A song the downloads brought in.
+    func arrived(_ track: Track) { if !tracks.contains(where: { $0.id == track.id }) { tracks.insert(track, at: 0) } }
 
     func toggleLike(_ id: Int64) {
         guard let i = tracks.firstIndex(where: { $0.id == id }) else { return }

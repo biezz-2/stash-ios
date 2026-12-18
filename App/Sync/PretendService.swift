@@ -39,7 +39,7 @@ struct PretendService: MusicService {
     func tracks(of playlist: String) async throws -> Remote<RemoteTrack> {
         if isSlow { try await Task.sleep(for: .seconds(600)) }
         let songs = (1...18).map { n in
-            RemoteTrack(id: "\(playlist)\(n)", title: "Song number \(n)", artists: ["Marlow Vane"], album: "Switchboard", artURL: Self.art(n), durationMs: 200_000, explicit: nil)
+            RemoteTrack(id: "\(playlist)\(n)", title: "\(playlist) \(n)", artists: ["Marlow Vane"], album: "Switchboard", artURL: Self.art(n), durationMs: 200_000, explicit: nil)
         }
         return Remote(songs, isComplete: true)
     }

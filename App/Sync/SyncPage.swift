@@ -10,6 +10,8 @@ struct SyncPage: View {
     @State private var choosing: Service? = UserDefaults.standard.string(forKey: "choose").flatMap(Service.init)
     @State private var opened: Playlist?
     @State private var historyOpen = UserDefaults.standard.string(forKey: "page") == "history"
+    @State private var downloadsOpen = UserDefaults.standard.string(forKey: "page") == "downloads"
+    @Environment(Downloads.self) private var downloads
     @State private var scheduleOpen = UserDefaults.standard.string(forKey: "sheet") == "schedule"
 
     /// The services to show: an expired sign-in still has its playlists.
@@ -27,6 +29,7 @@ struct SyncPage: View {
                     cards(connected).padding(.top, 26)
                     if let trouble = sync.trouble { troubleRow(trouble).padding(.top, 14) }
                     VStack(spacing: 0) {
+                        downloadsRow
                         linkRow("Auto-sync", sync.schedule.summary) { scheduleOpen = true }
                         linkRow("History", nil) { historyOpen = true }
                     }
@@ -42,6 +45,7 @@ struct SyncPage: View {
         .task { await sync.load() }
         .navigationDestination(isPresented: $accountsOpen) { AccountsPage() }
         .navigationDestination(isPresented: $historyOpen) { SyncHistoryPage() }
+        .navigationDestination(isPresented: $downloadsOpen) { DownloadsPage() }
         .sheet(isPresented: $scheduleOpen) { ScheduleSheet().stashTheme() }
         .navigationDestination(item: $choosing) { ChoosePage(service: $0) }
         .navigationDestination(item: $opened) { PlaylistPage(playlist: $0) }
@@ -286,13 +290,22 @@ struct SyncPage: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var downloadsRow: some View {
+        let isBad = downloads.hold == .full || (downloads.failedCount > 0 && downloads.active.isEmpty)
+        return linkRow("Downloads", downloads.summary, color: isBad ? Palette.error : palette.textSecondary, arrow: true) { downloadsOpen = true }
+            .overlay(alignment: .bottom) {
+                if let part = downloads.progress { ProgressView(value: part).tint(Color(palette.text)).padding(.horizontal, 4).accessibilityHidden(true) }
+            }
+    }
+
     /// A plain row under a hairline (Android's SyncLinkRow).
-    private func linkRow(_ title: LocalizedStringKey, _ value: String?, _ action: @escaping () -> Void) -> some View {
+    private func linkRow(_ title: LocalizedStringKey, _ value: String?, color: ARGB? = nil, arrow: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
                 Text(title).font(.custom("Inter-Regular", size: 16, relativeTo: .body))
                 Spacer(minLength: 8)
-                if let value { Text(value).stashFont(.bodySmall).foregroundStyle(Color(palette.textSecondary)) } else {
+                if let value { Text(value).stashFont(.bodySmall).foregroundStyle(Color(color ?? palette.textSecondary)).multilineTextAlignment(.trailing) }
+                if value == nil || arrow {
                     Image(systemName: "chevron.right").font(.system(size: 13, weight: .medium)).foregroundStyle(Color(palette.textSecondary))
                 }
             }

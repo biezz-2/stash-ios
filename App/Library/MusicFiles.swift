@@ -30,21 +30,57 @@ struct MusicFiles: Sendable {
             guard seconds > 0 else { throw CocoaError(.fileReadCorruptFile) }
             let named = tagsFromFileName(url.lastPathComponent)
             let tags = await Self.tags(of: copy)
-            var art: String?
-            if let cover = tags.cover {
-                // Named by what's in it, so an album's songs share one file.
-                let file = SHA256.hash(data: cover).prefix(16).map { String(format: "%02x", $0) }.joined()
-                if !FileManager.default.fileExists(atPath: self.cover(file).path(percentEncoded: false)) {
-                    try cover.write(to: self.cover(file), options: .atomic)
-                }
-                art = file
-            }
+            let art = try tags.cover.map(keepCover)
             return Track(title: tags.title ?? named.title, artist: tags.artist ?? named.artist, album: tags.album ?? "",
                          durationMs: Int(seconds * 1000), fileName: name, artName: art, format: Self.format(audio))
         } catch {
             deleteMusic(name)
             throw error
         }
+    }
+
+    /// Makes a downloaded file a song of the library: named, tagged and with its cover, so it says what it is outside Stash too. The
+    /// download itself is left where it was. Throws, leaving nothing behind, when the player couldn't play it.
+    nonisolated func keep(_ download: URL, as song: RemoteTrack, cover: Data?) async throws -> Track {
+        let name = "\(UUID().uuidString).m4a", file = music(name)
+        do {
+            try await Self.write(download, to: file, song, cover)
+            let audio = try AVAudioFile(forReading: file)
+            let seconds = Double(audio.length) / audio.processingFormat.sampleRate
+            guard seconds > 1 else { throw CocoaError(.fileReadCorruptFile) }
+            return Track(title: song.title, artist: song.artists.joined(separator: ", "), album: song.album, durationMs: Int(seconds * 1000), fileName: name,
+                         artName: try cover.map(keepCover), format: Self.format(audio))
+        } catch {
+            deleteMusic(name)
+            throw error
+        }
+    }
+
+    /// Copies the sound as it is into an ordinary MP4 file: YouTube's come in fragments, which not every player can read or seek in.
+    private static func write(_ download: URL, to file: URL, _ song: RemoteTrack, _ cover: Data?) async throws {
+        guard let export = AVAssetExportSession(asset: AVURLAsset(url: download), presetName: AVAssetExportPresetPassthrough) else { throw CocoaError(.fileReadCorruptFile) }
+        func item(_ id: AVMetadataIdentifier, _ value: any NSCopying & NSObjectProtocol) -> AVMetadataItem {
+            let item = AVMutableMetadataItem()
+            item.identifier = id
+            item.value = value
+            item.extendedLanguageTag = "und"
+            return item
+        }
+        export.metadata = [item(.commonIdentifierTitle, song.title as NSString), item(.commonIdentifierArtist, song.artists.joined(separator: ", ") as NSString)]
+        if !song.album.isEmpty { export.metadata?.append(item(.commonIdentifierAlbumName, song.album as NSString)) }
+        if let cover { export.metadata?.append(item(.commonIdentifierArtwork, cover as NSData)) }
+        export.outputURL = file
+        export.outputFileType = .m4a
+        await export.export()
+        if export.status == .cancelled { throw CancellationError() }
+        guard export.status == .completed else { throw export.error ?? CocoaError(.fileWriteUnknown) }
+    }
+
+    /// Named by what's in it, so an album's songs share one file.
+    private func keepCover(_ data: Data) throws -> String {
+        let file = SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined()
+        if !FileManager.default.fileExists(atPath: cover(file).path(percentEncoded: false)) { try data.write(to: cover(file), options: .atomic) }
+        return file
     }
 
     private static func tags(of url: URL) async -> (title: String?, artist: String?, album: String?, cover: Data?) {

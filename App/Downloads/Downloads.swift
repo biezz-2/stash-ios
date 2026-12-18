@@ -1,0 +1,346 @@
+import Foundation
+import Network
+import Observation
+import StashKit
+import UIKit
+
+/// Downloads the songs of the playlists kept on this phone, three at a time, as long as there are any.
+@MainActor @Observable
+final class Downloads {
+    enum Step { case matching, downloading, saving }
+    struct Active: Identifiable {
+        let item: Download
+        var step = Step.matching
+        var progress: Double?
+        var id: Int64 { item.id }
+    }
+    /// What the queue waits for.
+    enum Hold: Equatable { case paused, wifi, connection, full, busy(until: Date) }
+    enum Reach { case none, metered, free }
+
+    typealias Sound = @Sendable (SyncedSong) async throws -> SoundFile
+    typealias Fetch = @Sendable (URLRequest, @escaping @Sendable (Double) async -> Void) async throws -> URL
+
+    private(set) var active: [Active] = []
+    /// The next hundred; `waitingCount` counts them all.
+    private(set) var waiting: [Download] = []
+    private(set) var ended: [Download] = []
+    private(set) var waitingCount = 0
+    private(set) var failedCount = 0
+    private(set) var hold: Hold?
+
+    @ObservationIgnored private let library: Library
+    @ObservationIgnored private let queue: DownloadQueue?
+    @ObservationIgnored private let sound: Sound
+    @ObservationIgnored private let fetch: Fetch
+    @ObservationIgnored private let defaults: UserDefaults
+    /// Told when songs have come in.
+    @ObservationIgnored var onArrival: () -> Void = {}
+    @ObservationIgnored private var run: Task<Void, Never>?
+    @ObservationIgnored private var works: [Int64: Task<Void, Never>] = [:]
+    /// More may be waiting than when the run looked: look once more when it ends.
+    @ObservationIgnored private var startAgain = false
+    /// How often each song's download has broken off, in this run of the app.
+    @ObservationIgnored private var breaks: [Int64: Int] = [:]
+    @ObservationIgnored private var reach = Reach.free
+    /// "Download now": this run may use mobile data.
+    @ObservationIgnored private var anyNetwork = false
+    /// Done in this run, so the bar shows how far they are together.
+    private var doneNow = 0
+
+    init(library: Library, defaults: UserDefaults = .standard, sound: Sound? = nil, fetch: Fetch? = nil, watchesNetwork: Bool = true) {
+        self.library = library
+        self.defaults = defaults
+        queue = try? DownloadQueue(path: library.folder.appending(path: "library.db").path(percentEncoded: false))
+        let youtube = YouTubeSound(send: Self.send)
+        self.sound = sound ?? { try await youtube.file(of: youtube.video(of: $0)) }
+        self.fetch = fetch ?? { try await Fetcher.shared.fetch($0, progress: $1) }
+        if defaults.bool(forKey: "downloadsPaused") { hold = .paused }
+        guard watchesNetwork else { return }
+        Task { [weak self] in
+            for await path in NWPathMonitor() {
+                guard let self else { return }
+                self.changed(to: path.status != .satisfied ? .none : path.isExpensive ? .metered : .free)
+            }
+        }
+    }
+
+    private static let send: Send = {
+        let c = URLSessionConfiguration.ephemeral
+        c.httpCookieStorage = nil
+        c.urlCache = nil
+        let session = URLSession(configuration: c)
+        return { request in
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw ServiceProblem.unreadable }
+            return (data, http)
+        }
+    }()
+
+    var isRunning: Bool { run != nil }
+
+    /// How far the songs of this run are together; nil when nothing is being downloaded.
+    var progress: Double? {
+        guard !active.isEmpty else { return nil }
+        let part = active.reduce(Double(doneNow)) { $0 + ($1.step == .saving ? 1 : $1.progress ?? 0) }
+        return min(1, part / Double(max(doneNow + waitingCount, 1)))
+    }
+
+    // MARK: What the listener asks
+
+    /// Downloads what is waiting, unless something holds the queue back.
+    func start() {
+        guard hold != .paused else { return refresh() }
+        guard run == nil else { startAgain = true; return }
+        // A wait for YouTube ends by itself; the others are looked at afresh.
+        if case .busy(let until) = hold, until > Date() { return refresh() }
+        hold = nil
+        startAgain = false
+        doneNow = 0
+        run = Task {
+            // Half a minute or so more when the app is left; iOS ends an app that doesn't give it back.
+            var background = UIBackgroundTaskIdentifier.invalid
+            func giveBack() {
+                UIApplication.shared.endBackgroundTask(background)
+                background = .invalid
+            }
+            background = UIApplication.shared.beginBackgroundTask { giveBack() }
+            await queue?.lookAgain()
+            await load()
+            if waitingCount > 0 { hold = blocked }
+            if hold == nil, waitingCount > 0 {
+                await withTaskGroup(of: Void.self) { group in
+                    for _ in 0..<3 { group.addTask { await self.work() } }
+                }
+            }
+            await load()
+            onArrival()
+            run = nil
+            giveBack()
+            if startAgain, hold == nil { start() } else if waitingCount == 0 { anyNetwork = false }
+        }
+    }
+
+    func pause() {
+        defaults.set(true, forKey: "downloadsPaused")
+        stop(for: .paused)
+    }
+
+    /// Starts again whatever held the queue back, over any network.
+    func resume() {
+        defaults.set(false, forKey: "downloadsPaused")
+        anyNetwork = hold != .paused || anyNetwork
+        hold = nil
+        startAgain = true
+        if run == nil { start() }
+    }
+
+    /// Takes a song off the queue, until its playlist is picked again.
+    func cancel(_ id: Int64) { change({ try await $0.cancel(id) }) { self.works[id]?.cancel() } }
+    func cancelAll() { change({ try await $0.cancelAll() }) { for work in self.works.values { work.cancel() } } }
+    func retry(_ id: Int64? = nil) {
+        if let id { breaks[id] = nil } else { breaks = [:] }
+        change { try await $0.retry(id) }
+    }
+
+    private func change(_ work: @escaping @Sendable (DownloadQueue) async throws -> Void, then: @escaping () -> Void = {}) {
+        guard let queue else { return }
+        Task {
+            // Off the queue first: a download stopped before that would be handed out again.
+            do { try await work(queue); then() } catch { library.message = "That couldn't be saved. \(error)" }
+            await load()
+            start()
+        }
+    }
+
+    /// iOS is taking its time back: what is under way waits for the next start.
+    func suspend() { run?.cancel(); for work in works.values { work.cancel() } }
+
+    /// Waits until nothing more can be downloaded now.
+    func finish() async { while let run { await run.value } }
+
+    func refresh() { Task { await load() } }
+
+    private func load() async {
+        guard let queue else { return }
+        do {
+            let (counts, next, last) = (try await queue.counts(), try await queue.waiting(), try await queue.ended())
+            (waitingCount, failedCount, waiting, ended) = (counts.waiting, counts.failed, next, last)
+        } catch { library.message = "The downloads couldn't be read. \(error)" }
+    }
+
+    // MARK: The network
+
+    private var blocked: Hold? {
+        switch reach {
+        case .none: .connection
+        case .metered: anyNetwork ? nil : .wifi
+        case .free: nil
+        }
+    }
+
+    func changed(to now: Reach) {
+        guard now != reach else { return }
+        reach = now
+        if let blocked { if run != nil, waitingCount > 0 { stop(for: blocked) } } else if hold == .wifi || hold == .connection { resumeAfterWait() }
+    }
+
+    private func stop(for reason: Hold) {
+        hold = reason
+        startAgain = false
+        suspend()
+    }
+
+    private func resumeAfterWait() {
+        hold = nil
+        startAgain = true
+        if run == nil { start() }
+    }
+
+    // MARK: One song at a time
+
+    private func work() async {
+        while hold == nil, !Task.isCancelled, let queue {
+            let item: Download
+            do {
+                guard let next = try await queue.next() else { return }
+                item = next
+            } catch {
+                library.message = "The downloads couldn't be read. \(error)"
+                return
+            }
+            active.append(Active(item: item))
+            let work = Task { await download(item, queue) }
+            works[item.id] = work
+            // Stopped between the two lines above and the last look.
+            if hold != nil || Task.isCancelled { work.cancel() }
+            await work.value
+            works[item.id] = nil
+            active.removeAll { $0.id == item.id }
+            await load()
+        }
+    }
+
+    private func set(_ id: Int64, _ step: Step, _ progress: Double? = nil) {
+        guard let n = active.firstIndex(where: { $0.id == id }) else { return }
+        active[n].step = step
+        active[n].progress = progress
+    }
+
+    /// Word of the last bytes may come after the file itself.
+    private func came(_ part: Double, of id: Int64) { if active.first(where: { $0.id == id })?.step == .downloading { set(id, .downloading, part) } }
+
+    private func download(_ item: Download, _ queue: DownloadQueue) async {
+        let id = item.id
+        do {
+            let found = try await sound(item.song)
+            set(id, .downloading, 0)
+            var request = found.request
+            request.allowsCellularAccess = anyNetwork
+            async let cover = Self.cover(item.song.song.artURL)
+            let file = try await fetch(request) { [weak self] part in await self?.came(part, of: id) }
+            defer { try? FileManager.default.removeItem(at: file) }
+            if let length = found.length, try file.resourceValues(forKeys: [.fileSizeKey]).fileSize != length { throw URLError(.networkConnectionLost) }
+            set(id, .saving)
+            let files = library.musicFiles
+            let track = try await files.keep(file, as: item.song.song, cover: cover)
+            do {
+                try Task.checkCancellation()
+                if let added = try await queue.finish(id, with: track) {
+                    library.arrived(added)
+                    doneNow += 1
+                    onArrival()
+                } else { files.deleteMusic(track.fileName) }
+            } catch { files.deleteMusic(track.fileName); throw error }
+        } catch { await settle(error, id, queue) }
+    }
+
+    /// What a download that didn't work means: for the song, or for the whole queue.
+    private func settle(_ error: any Error, _ id: Int64, _ queue: DownloadQueue) async {
+        func fail(_ reason: String) async {
+            do { try await queue.fail(id, because: reason) } catch {
+                library.message = "That couldn't be saved. \(error)"
+                // Asked for again and again otherwise.
+                suspend()
+            }
+        }
+        if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return await queue.release(id) }
+        let cocoa = error as NSError
+        let isFull = (error as? CocoaError)?.code == .fileWriteOutOfSpace || (cocoa.domain == NSPOSIXErrorDomain && cocoa.code == Int(ENOSPC))
+        switch error {
+        case SoundProblem.noMatch: await fail("Not found on YouTube Music")
+        case SoundProblem.refused(let why): await fail(why.isEmpty ? "YouTube didn't give a file for this song" : "YouTube won't play this song: \(why)")
+        case SoundProblem.busy:
+            await queue.release(id)
+            let until = Date().addingTimeInterval(300)
+            stop(for: .busy(until: until))
+            Task {
+                try? await Task.sleep(for: .seconds(301))
+                if hold == .busy(until: until) { resumeAfterWait() }
+            }
+        case _ where isFull:
+            await queue.release(id)
+            stop(for: .full)
+        case is DatabaseError:
+            await queue.release(id)
+            library.message = "The download couldn't be saved. \(error)"
+            suspend()
+        case is URLError, is ServiceProblem:
+            if (error as? URLError)?.code == .notConnectedToInternet {
+                await queue.release(id)
+                // The network itself says when it is back.
+                return stop(for: .connection)
+            }
+            breaks[id, default: 0] += 1
+            if breaks[id]! < 4 {
+                try? await Task.sleep(for: .seconds(2 * breaks[id]!))
+                await queue.release(id)
+            } else { await fail("The download kept breaking off") }
+        default: await fail("The file that came in couldn't be read")
+        }
+    }
+
+    /// A song without its cover is still the song.
+    nonisolated private static func cover(_ address: String?) async -> Data? {
+        guard let url = address.flatMap({ URL(string: $0) }), let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode ?? 200 == 200, UIImage(data: data) != nil else { return nil }
+        return data
+    }
+}
+
+extension Downloads {
+    private var holdLine: String? {
+        switch hold {
+        case .paused: "Paused"
+        case .wifi: "Waiting for Wi-Fi"
+        case .connection: "Waiting for a connection"
+        case .full: "Paused: your phone is out of space"
+        case .busy(let until): "Trying again at \(until.formatted(date: .omitted, time: .shortened))"
+        case nil: nil
+        }
+    }
+
+    /// Those waiting, without the ones being downloaded.
+    var queued: Int { max(0, waitingCount - active.count) }
+
+    /// The Sync tab's row: "3 downloading · 37 waiting · 1 failed".
+    var summary: String {
+        var parts: [String] = []
+        if !active.isEmpty { parts.append("\(active.count) downloading") }
+        if queued > 0 { parts.append("\(queued.formatted()) waiting") }
+        if failedCount > 0 { parts.append("\(failedCount.formatted()) failed") }
+        if hold == .full { parts.append("Out of space") } else if waitingCount > 0, let holdLine { parts.append(holdLine) }
+        return parts.isEmpty ? "None running" : parts.joined(separator: " · ")
+    }
+
+    /// The line under the page's title.
+    var status: String {
+        if hold == .full { return holdLine ?? "" }
+        var parts: [String] = []
+        if !active.isEmpty { parts.append("\(active.count) downloading") }
+        if queued > 0 { parts.append("\(queued.formatted()) queued") }
+        if parts.isEmpty { return "Queue and recent download history" }
+        if let holdLine { parts.append(holdLine) }
+        return parts.joined(separator: " · ")
+    }
+}

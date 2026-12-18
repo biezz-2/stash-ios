@@ -87,36 +87,51 @@ public actor DownloadQueue {
     private let store: LibraryStore
     private let now: @Sendable () -> Date
     private var here: SongsHere?
+    /// Handed out by `next`, and neither finished nor given back.
+    private var busy = Set<Int64>()
 
     public init(path: String, now: @escaping @Sendable () -> Date = { Date() }) throws {
         store = try LibraryStore(path: path)
         self.now = now
     }
 
-    public func waiting(limit: Int = 100) throws -> [Download] { try store.waiting(limit: limit) }
+    /// The songs waiting, without those being downloaded.
+    public func waiting(limit: Int = 100) throws -> [Download] { try store.waiting(limit: limit + busy.count).filter { !busy.contains($0.id) } }
     public func ended(limit: Int = 100) throws -> [Download] { try store.ended(limit: limit) }
+    /// `waiting` counts those being downloaded too.
     public func counts() throws -> (waiting: Int, failed: Int) { (try store.waitingCount(), try store.failedCount()) }
 
     /// Forgets which songs are here: call it before a run, as songs come and go outside the downloads.
     public func lookAgain() { here = nil }
 
-    /// The next song to download that isn't among [busy]. Those found on this phone already are linked on the way, not downloaded.
-    public func next(besides busy: Set<Int64>) throws -> Download? {
+    /// The next song to download: each is handed out once, until it is finished or given back. Those found on this phone already are
+    /// linked on the way, not downloaded.
+    public func next() throws -> Download? {
         while let found = try store.waiting(limit: busy.count + 1).first(where: { !busy.contains($0.id) }) {
             if here == nil { here = SongsHere(try store.tracks()) }
-            guard let track = here?.find(found.song.song) else { return found }
+            guard let track = here?.find(found.song.song) else {
+                busy.insert(found.id)
+                return found
+            }
             do { try store.link(found.id, to: track) } catch { here = nil; throw error }
         }
         return nil
     }
 
+    /// Gives a song back unfinished: it waits again.
+    public func release(_ song: Int64) { busy.remove(song) }
+
     public func finish(_ song: Int64, with track: Track) throws -> Track? {
+        defer { busy.remove(song) }
         let added = try store.finish(song, with: track, at: now())
         if let added { here?.add(added) }
         return added
     }
 
-    public func fail(_ song: Int64, because reason: String) throws { try store.leaveOut(song, because: reason, at: now()) }
+    public func fail(_ song: Int64, because reason: String) throws {
+        busy.remove(song)
+        try store.leaveOut(song, because: reason, at: now())
+    }
     public func cancel(_ song: Int64) throws { try store.leaveOut(song, because: nil, at: now()) }
     public func cancelAll() throws { try store.leaveOutWaiting(at: now()) }
     public func retry(_ song: Int64? = nil) throws { try store.retry(song) }

@@ -1,0 +1,228 @@
+import AVFoundation
+import StashKit
+import XCTest
+@testable import Stash
+
+/// Hands out a file cut in fragments as YouTube's are, and goes wrong as the test says.
+private actor PretendNet {
+    let file: URL
+    private(set) var asked: [String] = []
+    private var problems: [String: [any Error]] = [:]
+    private var waits = false
+    private(set) var most = 0
+    private var running = 0
+
+    init(_ file: URL) { self.file = file }
+    func set(waits: Bool) { self.waits = waits }
+    func fail(_ ref: String, _ errors: [any Error]) { problems[ref] = errors }
+
+    func sound(_ song: SyncedSong) throws -> SoundFile {
+        asked.append(song.song.id)
+        if let first = problems[song.song.id]?.first {
+            problems[song.song.id]?.removeFirst()
+            throw first
+        }
+        return SoundFile(url: URL(string: "https://stash.invalid/\(song.song.id)")!, length: try file.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+    }
+
+    func fetch(_ progress: @Sendable (Double) async -> Void) async throws -> URL {
+        running += 1
+        most = max(most, running)
+        defer { running -= 1 }
+        await progress(0.5)
+        try await Task.sleep(for: .milliseconds(20))
+        while waits { try await Task.sleep(for: .milliseconds(10)) }
+        let copy = URL.temporaryDirectory.appending(path: UUID().uuidString + ".m4a")
+        try FileManager.default.copyItem(at: file, to: copy)
+        return copy
+    }
+}
+
+@MainActor
+final class DownloadsTests: XCTestCase {
+    private var library: Library!
+    private var net: PretendNet!
+    private var syncer: Syncer!
+    private var defaults: UserDefaults!
+
+    override func setUp() async throws {
+        library = Library(folder: .temporaryDirectory.appending(path: UUID().uuidString))
+        net = PretendNet(try XCTUnwrap(Bundle(for: Self.self).url(forResource: "fragments.m4a", withExtension: nil)))
+        syncer = try Syncer(path: library.folder.appending(path: "library.db").path(percentEncoded: false))
+        defaults = UserDefaults(suiteName: "download-tests")
+        defaults.removePersistentDomain(forName: "download-tests")
+    }
+
+    private struct Songs: MusicService {
+        let ids: [String]
+        func profile() -> AccountProfile { AccountProfile(id: "a", name: "A") }
+        func playlists() -> Remote<RemotePlaylist> { Remote([RemotePlaylist(id: "p", name: "P")], isComplete: true) }
+        func mixes() -> Remote<RemotePlaylist> { Remote([], isComplete: true) }
+        func likedSongs() -> Remote<RemoteTrack> { Remote([], isComplete: true) }
+        func tracks(of playlist: String) -> Remote<RemoteTrack> {
+            Remote(ids.map { RemoteTrack(id: $0, title: "Song " + $0, artists: ["Ann", "Bob"], album: "Record", artURL: Self.art, durationMs: 12_000) }, isComplete: true)
+        }
+        static let art = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    }
+
+    private func keep(_ ids: [String]) async throws {
+        _ = try await syncer.sync(Songs(ids: ids), named: "spotify")
+        let playlists = try await syncer.playlists()
+        try await syncer.setOn(playlists.filter { $0.ref == "p" }.map(\.id), true)
+        _ = try await syncer.readNew(Songs(ids: ids), named: "spotify")
+    }
+
+    private func downloads() -> Downloads {
+        let net = net!
+        return Downloads(library: library, defaults: defaults, sound: { try await net.sound($0) }, fetch: { try await net.fetch($1) }, watchesNetwork: false)
+    }
+
+    private func wait(for what: String, _ met: () async -> Bool) async throws {
+        let end = Date().addingTimeInterval(8)
+        while !(await met()) {
+            guard Date() < end else { return XCTFail("Waited 8 s for: \(what)") }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    private func files(_ folder: String) -> [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: library.folder.appending(path: folder).path(percentEncoded: false))) ?? []
+    }
+
+    func testSongsComeInTaggedAndPlayable() async throws {
+        try await keep(["a", "b", "c", "d", "e"])
+        let downloads = downloads()
+        downloads.start()
+        await downloads.finish()
+        XCTAssertNil(library.message)
+        XCTAssertEqual(Set(library.tracks.map(\.title)), ["Song a", "Song b", "Song c", "Song d", "Song e"])
+        XCTAssertEqual(downloads.waitingCount, 0)
+        XCTAssertEqual(downloads.ended.count, 5, "\(downloads.ended.map(\.state))")
+        XCTAssertEqual(downloads.summary, "None running")
+        let most = await net.most
+        XCTAssertEqual(most, 3, "three at a time")
+        let playlists = try await syncer.playlists()
+        XCTAssertEqual(playlists.first { $0.ref == "p" }?.onPhone, 5)
+
+        // The file says what it is, whole and in one piece.
+        let track = try XCTUnwrap(library.tracks.first), url = library.fileURL(track)
+        XCTAssertEqual(track.artist, "Ann, Bob")
+        XCTAssertEqual(track.format, "AAC")
+        XCTAssertEqual(Double(track.durationMs), 12_000, accuracy: 150)
+        XCTAssertEqual(files("Covers").count, 1)
+        let audio = try AVAudioFile(forReading: url)
+        audio.framePosition = audio.length - 4096
+        let end = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 4096))
+        try audio.read(into: end)
+        XCTAssertGreaterThan(end.frameLength, 3000)
+        let copy = Library(folder: .temporaryDirectory.appending(path: UUID().uuidString))
+        await copy.add([url])
+        let read = try XCTUnwrap(copy.tracks.first)
+        XCTAssertEqual([read.title, read.artist, read.album], [track.title, "Ann, Bob", "Record"])
+        XCTAssertNotNil(read.artName)
+
+        // It plays, through the app's own player.
+        let player = Player(library: library)
+        player.play([track], from: 0)
+        player.seek(to: 10)
+        try await wait(for: "the song to play") { player.position > 10.3 }
+        player.pause()
+        XCTAssertEqual(Library(folder: library.folder).tracks.count, 5)
+    }
+
+    func testWhatGoesWrongIsSaidAndCanBeRetried() async throws {
+        try await keep(["a", "b", "c", "d"])
+        await net.fail("a", [SoundProblem.noMatch])
+        await net.fail("b", [SoundProblem.refused("This video is unavailable")])
+        await net.fail("c", [URLError(.timedOut)])
+        let downloads = downloads()
+        downloads.start()
+        await downloads.finish()
+        XCTAssertEqual(Set(library.tracks.map(\.title)), ["Song c", "Song d"], "one that broke off is tried again")
+        XCTAssertEqual(downloads.failedCount, 2)
+        let reasons = downloads.ended.compactMap { if case .failed(let why) = $0.state { why } else { nil } }
+        XCTAssertEqual(Set(reasons), ["Not found on YouTube Music", "YouTube won't play this song: This video is unavailable"])
+        downloads.retry()
+        try await wait(for: "both to come in") { library.tracks.count == 4 }
+        await downloads.finish()
+        XCTAssertEqual(downloads.failedCount, 0)
+    }
+
+    func testPauseSurvivesARestartAndLosesNothing() async throws {
+        try await keep(["a", "b", "c", "d"])
+        await net.set(waits: true)
+        var downloads = downloads()
+        downloads.start()
+        try await wait(for: "three under way") { downloads.active.filter { $0.progress == 0.5 }.count == 3 }
+        XCTAssertEqual(downloads.summary, "3 downloading · 1 waiting")
+        downloads.pause()
+        await downloads.finish()
+        XCTAssertEqual(downloads.summary, "4 waiting · Paused")
+        XCTAssertEqual(files("Music"), [])
+        await net.set(waits: false)
+        downloads = self.downloads()
+        downloads.start()
+        await downloads.finish()
+        XCTAssertEqual(library.tracks.count, 0, "still paused")
+        downloads.resume()
+        await downloads.finish()
+        XCTAssertEqual(library.tracks.count, 4)
+        XCTAssertNil(downloads.hold)
+    }
+
+    func testACancelledSongStaysOff() async throws {
+        try await keep(["a", "b"])
+        await net.set(waits: true)
+        let downloads = downloads()
+        downloads.start()
+        try await wait(for: "both under way") { downloads.active.count == 2 }
+        let a = try XCTUnwrap(downloads.active.first { $0.item.song.song.id == "a" })
+        downloads.cancel(a.id)
+        try await wait(for: "it to stop") { downloads.active.count == 1 }
+        await net.set(waits: false)
+        await downloads.finish()
+        try await wait(for: "the rest") { !downloads.isRunning && downloads.waitingCount == 0 }
+        XCTAssertEqual(library.tracks.map(\.title), ["Song b"])
+        let asked = await net.asked
+        XCTAssertEqual(asked.filter { $0 == "a" }.count, 1)
+    }
+
+    func testTheNetworkHoldsTheQueueBack() async throws {
+        try await keep(["a"])
+        let downloads = downloads()
+        downloads.changed(to: .metered)
+        downloads.start()
+        await downloads.finish()
+        XCTAssertEqual(downloads.hold, .wifi)
+        XCTAssertEqual(downloads.summary, "1 waiting · Waiting for Wi-Fi")
+        downloads.changed(to: .none)
+        downloads.changed(to: .free)
+        await downloads.finish()
+        XCTAssertEqual(library.tracks.count, 1)
+
+        // "Download now" uses mobile data.
+        try await keep(["a", "b"])
+        _ = try await syncer.sync(Songs(ids: ["a", "b"]), named: "spotify")
+        downloads.changed(to: .metered)
+        downloads.start()
+        await downloads.finish()
+        XCTAssertEqual(downloads.hold, .wifi)
+        downloads.resume()
+        await downloads.finish()
+        XCTAssertEqual(library.tracks.count, 2)
+    }
+
+    /// The real downloader, with a file for the network.
+    func testTheFetcherBringsFilesAndLetsGo() async throws {
+        let fetcher = Fetcher(.ephemeral), source = net.file
+        let file = try await fetcher.fetch(URLRequest(url: source)) { _ in }
+        XCTAssertEqual(try Data(contentsOf: file), try Data(contentsOf: source))
+        do {
+            _ = try await fetcher.fetch(URLRequest(url: source.appending(path: "nothing"))) { _ in }
+            XCTFail("a file that isn't there came in")
+        } catch {}
+        let stopped = Task { try await fetcher.fetch(URLRequest(url: URL(string: "https://10.255.255.1/")!)) { _ in } }
+        stopped.cancel()
+        do { _ = try await stopped.value; XCTFail("a cancelled download came in") } catch {}
+    }
+}
