@@ -21,7 +21,7 @@ public struct AccountProfile: Codable, Equatable, Sendable {
 
 /// Spotify's web player, spoken to with the user's own sign-in (the `sp_dc` cookie), as Android's SpotifyAuthManager and
 /// SpotifyApiClient do.
-public actor SpotifyClient {
+public actor SpotifyClient: MusicService {
     private let cookie: String
     private let send: Send
     private let now: @Sendable () -> Date

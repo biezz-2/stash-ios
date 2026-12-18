@@ -1,0 +1,131 @@
+import Foundation
+
+/// A playlist synced from a service.
+public struct Playlist: Identifiable, Hashable, Sendable {
+    public enum Kind: String, Sendable { case playlist, mix, liked }
+    public let id: Int64
+    /// The service it is from, as the app names it, and the service's own id for it.
+    public let service, ref: String
+    public let name: String
+    public let kind: Kind
+    public let artURL: String?
+    /// Its songs here once it has been read; before that, as many as the service says it has.
+    public let count: Int
+    /// Switched on: its songs are kept up to date, and downloaded.
+    public let isOn: Bool
+    public let syncedAt: Date?
+}
+
+/// A song in a synced playlist, whether or not it is on the phone yet.
+public struct SyncedSong: Identifiable, Equatable, Sendable {
+    public let id: Int64
+    public let service: String
+    public let song: RemoteTrack
+    /// Its file here: a `Track`'s id, nil until it is downloaded.
+    public let trackID: Int64?
+}
+
+extension LibraryStore {
+    static let artistMark = "\u{1F}"
+
+    /// The playlists to show. One the service no longer lists is left out, but keeps its switch and songs in case it comes back.
+    public func playlists() throws -> [Playlist] {
+        try db.query("""
+            SELECT id, service, ref, name, kind, art_url, is_on, synced_at,
+                CASE WHEN synced_at IS NULL THEN listed_count ELSE (SELECT COUNT(*) FROM playlist_songs WHERE playlist_id = playlists.id) END
+            FROM playlists WHERE is_gone = 0
+            ORDER BY service, CASE kind WHEN 'liked' THEN 0 WHEN 'playlist' THEN 1 ELSE 2 END, id
+            """) { r in
+            Playlist(id: r.int(0), service: r.text(1) ?? "", ref: r.text(2) ?? "", name: r.text(3) ?? "", kind: r.text(4).flatMap(Playlist.Kind.init) ?? .playlist,
+                     artURL: r.text(5), count: Int(r.int(8)), isOn: r.int(6) == 1, syncedAt: r.real(7).map(Date.init(timeIntervalSince1970:)))
+        }
+    }
+
+    public func songs(in playlist: Int64) throws -> [SyncedSong] {
+        try db.query("""
+            SELECT s.id, s.service, s.ref, s.title, s.artists, s.album, s.art_url, s.duration_ms, s.explicit, s.added_at, s.track_id
+            FROM playlist_songs p JOIN songs s ON s.id = p.song_id WHERE p.playlist_id = ? ORDER BY p.position
+            """, [.int(playlist)]) { r in
+            let artists = (r.text(4) ?? "").components(separatedBy: Self.artistMark).filter { !$0.isEmpty }
+            let song = RemoteTrack(id: r.text(2) ?? "", title: r.text(3) ?? "", artists: artists, album: r.text(5) ?? "", artURL: r.text(6),
+                                   durationMs: Int(r.int(7)), explicit: r.real(8).map { $0 == 1 }, addedAt: r.real(9).map(Date.init(timeIntervalSince1970:)))
+            return SyncedSong(id: r.int(0), service: r.text(1) ?? "", song: song, trackID: r.real(10).map { Int64($0) })
+        }
+    }
+
+    public func setOn(_ playlist: Int64, _ on: Bool) throws {
+        try db.run("UPDATE playlists SET is_on = ? WHERE id = ?", [.int(on ? 1 : 0), .int(playlist)])
+    }
+
+    /// Takes a service's playlists out, when its account is disconnected. Songs already downloaded stay in the library.
+    public func forget(service: String) throws {
+        try db.transaction {
+            try db.run("DELETE FROM playlists WHERE service = ?", [.text(service)])
+            try db.run("DELETE FROM songs WHERE service = ?", [.text(service)])
+        }
+    }
+
+    // MARK: What a sync brings
+
+    /// Files the playlists of [kind] a service listed, and returns how many are new. Those it didn't list are gone only when the
+    /// list is whole.
+    @discardableResult
+    func list(_ listed: Remote<RemotePlaylist>, kind: Playlist.Kind, of service: String, at date: Date) throws -> Int {
+        try db.transaction {
+            let known = Set(try db.query("SELECT ref FROM playlists WHERE service = ?", [.text(service)]) { $0.text(0) ?? "" })
+            if listed.isComplete { try db.run("UPDATE playlists SET is_gone = 1 WHERE service = ? AND kind = ?", [.text(service), .text(kind.rawValue)]) }
+            for p in listed.items {
+                // The picture stays when the service leaves it out this time.
+                try db.run("""
+                    INSERT INTO playlists (service, ref, name, kind, art_url, listed_count, added_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (service, ref) DO UPDATE SET name = excluded.name, kind = excluded.kind, listed_count = excluded.listed_count,
+                        art_url = COALESCE(excluded.art_url, art_url), is_gone = 0
+                    """, [.text(service), .text(p.id), .text(p.name), .text(kind.rawValue), p.artURL.map { .text($0) } ?? .null, .int(Int64(p.count)),
+                          .real(date.timeIntervalSince1970)])
+            }
+            return Set(listed.items.map(\.id)).subtracting(known).count
+        }
+    }
+
+    /// The revision a playlist had when it was last read whole.
+    func revision(of playlist: Int64) throws -> String? {
+        try db.query("SELECT revision FROM playlists WHERE id = ?", [.int(playlist)]) { $0.text(0) }.first ?? nil
+    }
+
+    /// Makes [playlist] what was read, and returns how many of its songs are new to it. A read that isn't whole only adds: what it
+    /// doesn't have may still be there.
+    @discardableResult
+    func fill(_ playlist: Playlist, with read: Remote<RemoteTrack>, at date: Date) throws -> Int {
+        try db.transaction {
+            let before = try db.query("SELECT song_id FROM playlist_songs WHERE playlist_id = ? ORDER BY position", [.int(playlist.id)]) { $0.int(0) }
+            let had = Set(before)
+            var ids: [Int64] = []
+            for s in read.items { ids.append(try file(s, of: playlist.service)) }
+            let new = Set(ids).subtracting(had).count
+            if !read.isComplete { ids = before + ids.filter { !had.contains($0) } }
+            if ids != before {
+                try db.run("DELETE FROM playlist_songs WHERE playlist_id = ?", [.int(playlist.id)])
+                for (n, id) in ids.enumerated() {
+                    try db.run("INSERT INTO playlist_songs (playlist_id, position, song_id) VALUES (?, ?, ?)", [.int(playlist.id), .int(Int64(n)), .int(id)])
+                }
+            }
+            let revision = read.isComplete ? read.revision : nil
+            try db.run("UPDATE playlists SET synced_at = ?, revision = ? WHERE id = ?",
+                       [.real(date.timeIntervalSince1970), revision.map { .text($0) } ?? .null, .int(playlist.id)])
+            return new
+        }
+    }
+
+    /// Adds or updates a service's song, and returns its id.
+    private func file(_ s: RemoteTrack, of service: String) throws -> Int64 {
+        try db.query("""
+            INSERT INTO songs (service, ref, title, artists, album, art_url, duration_ms, explicit, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (service, ref) DO UPDATE SET title = excluded.title, artists = excluded.artists, album = excluded.album,
+                art_url = COALESCE(excluded.art_url, art_url), duration_ms = CASE WHEN excluded.duration_ms > 0 THEN excluded.duration_ms ELSE duration_ms END,
+                explicit = COALESCE(excluded.explicit, explicit), added_at = COALESCE(excluded.added_at, added_at)
+            RETURNING id
+            """, [.text(service), .text(s.id), .text(s.title), .text(s.artists.joined(separator: Self.artistMark)), .text(s.album),
+                  s.artURL.map { .text($0) } ?? .null, .int(Int64(s.durationMs)), s.explicit.map { .int($0 ? 1 : 0) } ?? .null,
+                  s.addedAt.map { .real($0.timeIntervalSince1970) } ?? .null]) { $0.int(0) }.first ?? 0
+    }
+}

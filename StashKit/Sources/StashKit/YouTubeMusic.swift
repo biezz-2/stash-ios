@@ -28,7 +28,7 @@ public struct YouTubeCookies: Equatable, Sendable {
 }
 
 /// YouTube Music's own web API, spoken to with the user's sign-in, as Android's InnerTubeClient.
-public actor YouTubeMusicClient {
+public actor YouTubeMusicClient: MusicService {
     private let cookies: YouTubeCookies
     private let send: Send
     private let now: @Sendable () -> Date

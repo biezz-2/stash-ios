@@ -88,7 +88,7 @@ extension SpotifyClient {
 
     /// The playlists Spotify makes for this listener: what the home page shows, and the ones it often leaves out, searched for
     /// by name. Incomplete when any of that couldn't be read.
-    public func mixes(timeZone: TimeZone = .current) async throws -> Remote<RemotePlaylist> {
+    public func mixes() async throws -> Remote<RemotePlaylist> {
         var found: [RemotePlaylist] = [], known = Set<String>(), complete = true
         var problem: Error?
         func read(_ operation: Operation, _ v: [String: Any], _ parse: (JSON) -> [RemotePlaylist]?) async throws {
@@ -97,7 +97,7 @@ extension SpotifyClient {
                 for m in mixes where known.insert(m.id).inserted { found.append(m) }
             } catch { try Self.giveUp(on: error); complete = false; problem = error }
         }
-        try await read(.home, ["homeEndUserIntegration": "INTEGRATION_WEB_PLAYER", "timeZone": timeZone.identifier, "sp_t": device ?? "",
+        try await read(.home, ["homeEndUserIntegration": "INTEGRATION_WEB_PLAYER", "timeZone": TimeZone.current.identifier, "sp_t": device ?? "",
                                "facet": NSNull(), "sectionItemsLimit": 40, "includeEpisodeContentRatingsV2": false], Self.homeMixes)
         for term in ["Your Top Songs", "Your All-Time Top Songs", "Discover Weekly", "Release Radar", "Daily Mix"] {
             try await read(.searchDesktop, ["searchTerm": term, "offset": 0, "limit": 20, "numberOfTopResults": 5,

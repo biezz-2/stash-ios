@@ -11,9 +11,31 @@ public final class LibraryStore {
                 added_at REAL NOT NULL, liked_at REAL, play_count INTEGER NOT NULL DEFAULT 0)
             """,
         ],
+        [
+            """
+            CREATE TABLE playlists (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, service TEXT NOT NULL, ref TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
+                art_url TEXT, listed_count INTEGER NOT NULL DEFAULT 0, revision TEXT, is_on INTEGER NOT NULL DEFAULT 0,
+                is_gone INTEGER NOT NULL DEFAULT 0, added_at REAL NOT NULL, synced_at REAL, UNIQUE (service, ref))
+            """,
+            // A service's song. track_id is its file on this phone, once there is one.
+            """
+            CREATE TABLE songs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, service TEXT NOT NULL, ref TEXT NOT NULL, title TEXT NOT NULL, artists TEXT NOT NULL,
+                album TEXT NOT NULL, art_url TEXT, duration_ms INTEGER NOT NULL, explicit INTEGER, added_at REAL,
+                track_id INTEGER REFERENCES tracks(id) ON DELETE SET NULL, UNIQUE (service, ref))
+            """,
+            "CREATE INDEX songs_by_track ON songs (track_id)",
+            """
+            CREATE TABLE playlist_songs (
+                playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE, position INTEGER NOT NULL,
+                song_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE, PRIMARY KEY (playlist_id, position)) WITHOUT ROWID
+            """,
+            "CREATE INDEX playlist_songs_by_song ON playlist_songs (song_id)",
+        ],
     ]
 
-    private let db: Database
+    let db: Database
 
     public init(path: String) throws {
         db = try Database(path: path)
