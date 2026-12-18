@@ -8,8 +8,8 @@ The Android app, rebuilt in Swift: the same screens, names and look. Each screen
 
 ## The first version: connect, sync, download, play offline
 
-1. **Frame.** Theme, fonts, icons, the five tabs, CI with screenshots. *Done when CI is green.*
-2. **Library and playback.** The database, importing audio files, Library, the mini player, Now Playing, the queue, shuffle,
+1. **Frame (done).** Theme, fonts, icons, the five tabs, CI with screenshots. *Done when CI is green.*
+2. **Library and playback (done).** The database, importing audio files, Library, the mini player, Now Playing, the queue, shuffle,
    the lock screen, background audio. Useful alone, and it proves the audio engine before anything depends on it.
 3. **Connect.** Spotify and YouTube Music sign-in, logins in the Keychain.
 4. **Sync.** Playlists, mixes and liked songs; the Sync tab.
