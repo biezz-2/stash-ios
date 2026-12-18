@@ -39,7 +39,8 @@ final class LibraryTests: XCTestCase {
     }
 
     func testClock() {
-        XCTAssertEqual([0, 7.9, 187, 3765, -1, .nan].map(clock), ["0:00", "0:07", "3:07", "1:02:45", "0:00", "0:00"])
+        let cases: [(Double, String)] = [(0, "0:00"), (7.9, "0:07"), (187, "3:07"), (3765, "1:02:45"), (-1, "0:00"), (Double.nan, "0:00")]
+        for (seconds, text) in cases { XCTAssertEqual(clock(seconds), text) }
     }
 
     func testFileNames() {
