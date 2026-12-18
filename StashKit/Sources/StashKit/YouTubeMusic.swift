@@ -32,12 +32,15 @@ public actor YouTubeMusicClient {
     private let cookies: YouTubeCookies
     private let send: Send
     private let now: @Sendable () -> Date
+    /// How long to wait, in seconds, before each new try of a request that failed.
+    let retryAfter: [Double]
     private var visitor: String?
 
-    public init(cookies: YouTubeCookies, send: @escaping Send, now: @escaping @Sendable () -> Date = { Date() }) {
+    public init(cookies: YouTubeCookies, send: @escaping Send, now: @escaping @Sendable () -> Date = { Date() }, retryAfter: [Double] = [0.5, 1.5]) {
         self.cookies = cookies
         self.send = send
         self.now = now
+        self.retryAfter = retryAfter
     }
 
     /// The account's own profile, or the one it has picked. Throws `signedOut` when YouTube doesn't take the sign-in.
@@ -50,8 +53,10 @@ public actor YouTubeMusicClient {
         return AccountProfile(id: Self.text(item["channelHandle"]) ?? Self.text(item["accountByline"]) ?? "", name: name)
     }
 
-    /// Posts to one of the API's actions; [fields] go beside the context every request carries.
-    func post(_ action: String, _ fields: [String: Any] = [:]) async throws -> JSON {
+    /// Posts to one of the API's actions; [fields] go beside the context every request carries. [next] is the place of a list's next page.
+    func post(_ action: String, _ fields: [String: Any] = [:], next: String? = nil) async throws -> JSON {
+        let more = next.map { "&ctoken=\($0)&continuation=\($0)&type=next" } ?? ""
+        guard let url = URL(string: "https://music.youtube.com/youtubei/v1/\(action)?prettyPrint=false\(more)") else { throw ServiceProblem.unreadable }
         let date = now()
         let day = DateFormatter()
         day.locale = Locale(identifier: "en_US_POSIX")
@@ -62,7 +67,7 @@ public actor YouTubeMusicClient {
         var body = fields
         body["context"] = ["client": client, "user": [String: Any]()] as [String: Any]
 
-        var r = URLRequest(url: URL(string: "https://music.youtube.com/youtubei/v1/\(action)?prettyPrint=false")!, timeoutInterval: 15)
+        var r = URLRequest(url: url, timeoutInterval: 15)
         r.httpMethod = "POST"
         r.httpShouldHandleCookies = false
         r.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -84,7 +89,7 @@ public actor YouTubeMusicClient {
     /// YouTube writes a text as `simpleText` or as `runs`.
     static func text(_ value: JSON?) -> String? {
         if let simple = value?["simpleText"]?.text { return simple }
-        let joined = (value?["runs"]?.array ?? []).compactMap { if case .string(let s)? = $0["text"] { s } else { nil } }.joined()
+        let joined = (value?["runs"]?.array ?? []).compactMap { $0["text"]?.string }.joined()
         return JSON.string(joined).text
     }
 }

@@ -36,6 +36,8 @@ public enum JSON: Decodable, Equatable, Sendable {
 
     public subscript(key: String) -> JSON? { if case .object(let o) = self { o[key] } else { nil } }
     public var array: [JSON]? { if case .array(let a) = self { a } else { nil } }
+    /// A string exactly as it came.
+    public var string: String? { if case .string(let s) = self { s } else { nil } }
     /// A string with something in it.
     public var text: String? {
         guard case .string(let s) = self else { return nil }
