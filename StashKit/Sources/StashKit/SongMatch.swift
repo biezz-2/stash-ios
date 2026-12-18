@@ -101,7 +101,7 @@ enum SongMatch {
         let parts = inside.components(separatedBy: " / ").flatMap { $0.components(separatedBy: ", ") }.map { trim($0) }
         let kept = parts.filter { !isLabel($0) || !$0.contains(where: \.isLetter) }
         if kept.count == parts.count { return title }
-        return kept.isEmpty ? trim(title[..<at]) : title[..<at] + open + kept.joined(separator: " / ") + close
+        return kept.isEmpty ? trim(title[..<at]) : String(title[..<at]) + open + kept.joined(separator: " / ") + close
     }
 
     /// Without a featuring credit that has no bracket ("Potholderz feat. Count Bass D"). What follows it stays when it names a version.
