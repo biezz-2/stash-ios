@@ -131,7 +131,10 @@ public actor YouTubeSound {
         let named = groups.first { $0.contains { page($0).hasPrefix("UC") || page($0).hasPrefix("MPLAUC") } } ?? groups.first ?? []
         song.artists = named.compactMap { $0["text"]?.text }.filter { !["&", ",", "x"].contains($0) }
         song.album = groups.joined().first { page($0).hasPrefix("MPREb_") }?["text"]?.text ?? ""
-        if song.durationMs == 0 { song.durationMs = groups.lazy.compactMap { YouTubeMusicClient.milliseconds(words($0)) }.first ?? 0 }
+        // A linked "4:44" is an album.
+        if song.durationMs == 0 {
+            song.durationMs = groups.lazy.filter { $0.allSatisfy { page($0).isEmpty } }.compactMap { YouTubeMusicClient.milliseconds(words($0)) }.first ?? 0
+        }
         return song
     }
 
