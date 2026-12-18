@@ -1,0 +1,8 @@
+*.xcodeproj
+App/Info.plist
+.build/
+build/
+DerivedData/
+.DS_Store
+xcuserdata/
+Package.resolved
