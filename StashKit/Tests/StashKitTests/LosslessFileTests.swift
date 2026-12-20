@@ -127,6 +127,43 @@ final class FlacStreamTests: XCTestCase {
         XCTAssertEqual(try FlacStream(firstPiece: whole).start(ticks: all.ticks, tags: nil) + all.frames.joined(), file)
     }
 
+    func testDownloadedPiecesAndWholeFilesAreWrittenAsTheFlacFileTheLibraryKeeps() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func fixture(_ name: String) throws -> URL { try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: nil, subdirectory: "Fixtures/flac_stream")) }
+        func hash(_ file: URL) throws -> String { SHA256.hash([UInt8](try Data(contentsOf: file))).map { String(format: "%02x", $0) }.joined() }
+        let first = try fixture("first.mp4"), pieces = try ["piece1.m4s", "piece2.m4s", "piece3.m4s"].map(fixture)
+        let bare = folder.appendingPathComponent("bare.flac")
+        try FlacFile.write(first: first, pieces: pieces, tags: nil, to: bare)
+        XCTAssertEqual(try hash(bare), "ce283e31c89e9496d9d12f0e881d9f8a95a4ae73b339e068b0569e0ff1925840")
+
+        // With the song's words and cover: the same sound behind them, and the length in its place.
+        let tags = FlacTags(title: "Song", artist: "Ann", album: "Record", cover: Data([0xFF, 0xD8, 0xFF, 1, 2, 3]))
+        let named = folder.appendingPathComponent("named.flac")
+        try FlacFile.write(first: first, pieces: pieces, tags: tags, to: named)
+        let file = try Data(contentsOf: named), plain = try Data(contentsOf: bare)
+        XCTAssertEqual(FlacTags(file), tags)
+        XCTAssertEqual(said(file), 264_600)
+        XCTAssertEqual(file.suffix(plain.count - 42), plain.dropFirst(42))
+
+        // A FLAC file that came whole takes the words; so does the stream as one MP4 file.
+        let whole = folder.appendingPathComponent("whole.flac"), again = FlacTags(title: "Other", artist: "Bob", album: nil, cover: nil)
+        try FlacFile.write(whole: named, tags: again, to: whole)
+        XCTAssertEqual(FlacTags(try Data(contentsOf: whole)), again)
+        XCTAssertEqual(try Data(contentsOf: whole).suffix(plain.count - 42), plain.dropFirst(42))
+        let oneFile = folder.appendingPathComponent("stream.mp4"), fromOne = folder.appendingPathComponent("from-one.flac")
+        try (try [first] + pieces).reduce(Data()) { $0 + (try Data(contentsOf: $1)) }.write(to: oneFile)
+        try FlacFile.write(whole: oneFile, tags: tags, to: fromOne)
+        XCTAssertEqual(try Data(contentsOf: fromOne), file)
+
+        // What isn't lossless sound leaves no file behind.
+        let not = folder.appendingPathComponent("not.flac")
+        XCTAssertThrowsError(try FlacFile.write(whole: pieces[0], tags: tags, to: not))
+        XCTAssertThrowsError(try FlacFile.write(first: first, pieces: [first], tags: tags, to: not))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: not.path))
+    }
+
     func testAWholeFlacFileTakesNewWordsAndKeepsItsSound() throws {
         // Its facts, where to seek, old words, an old cover and padding, then the sound.
         let old = Flac.file(blocks: [(0, Made.facts(123)), (3, [9, 9, 9]), (4, [0, 0, 0, 0, 0, 0, 0, 0]), (6, [1]), (1, [0, 0, 0, 0])]) + Array("SOUND".utf8)

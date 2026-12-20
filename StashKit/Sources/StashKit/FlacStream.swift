@@ -192,3 +192,52 @@ enum MP4 {
         return ticks
     }
 }
+
+/// Lossless sound that was downloaded, written as the FLAC file the library keeps.
+public enum FlacFile {
+    /// Writes a stream's pieces as one FLAC file at [out], with the song's words and cover. The pieces are read one at a time, in the
+    /// order they play. Throws, leaving nothing at [out], when they aren't a FLAC stream.
+    public static func write(first: URL, pieces: [URL], tags: FlacTags?, to out: URL) throws {
+        let stream = try FlacStream(firstPiece: try Data(contentsOf: first))
+        try writing(out) { file in
+            // The length isn't known until every piece has passed: the start is written again then, in the same room.
+            try file.write(contentsOf: stream.start(ticks: 0, tags: tags))
+            var ticks: UInt64 = 0
+            for piece in pieces {
+                let read = try FlacStream.frames(of: try Data(contentsOf: piece, options: .mappedIfSafe))
+                for frames in read.frames { try file.write(contentsOf: frames) }
+                ticks &+= read.ticks
+            }
+            try file.seek(toOffset: 0)
+            try file.write(contentsOf: stream.start(ticks: ticks, tags: tags))
+        }
+    }
+
+    /// Writes a lossless file that came whole as a FLAC file at [out], with the song's words and cover in place of its own: a FLAC file,
+    /// or an MP4 file that holds a FLAC stream. Throws, leaving nothing at [out], when it is neither.
+    public static func write(whole file: URL, tags: FlacTags, to out: URL) throws {
+        let source = try FileHandle(forReadingFrom: file)
+        defer { try? source.close() }
+        // The blocks are at the front; 16 MB leaves room for a very large cover.
+        let head = try source.read(upToCount: 16 << 20) ?? Data()
+        guard head.starts(with: Flac.mark) else { return try write(first: file, pieces: [file], tags: tags, to: out) }
+        let (front, sound) = try tags.front(for: head)
+        try writing(out) { to in
+            try to.write(contentsOf: front)
+            try source.seek(toOffset: UInt64(sound))
+            while let part = try source.read(upToCount: 1 << 20), !part.isEmpty { try to.write(contentsOf: part) }
+        }
+    }
+
+    private static func writing(_ out: URL, _ work: (FileHandle) throws -> Void) throws {
+        guard FileManager.default.createFile(atPath: out.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+        do {
+            let file = try FileHandle(forWritingTo: out)
+            defer { try? file.close() }
+            try work(file)
+        } catch {
+            try? FileManager.default.removeItem(at: out)
+            throw error
+        }
+    }
+}
