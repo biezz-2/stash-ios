@@ -101,6 +101,32 @@ final class FlacStreamTests: XCTestCase {
         XCTAssertEqual(FlacTags(bare), FlacTags(title: "T", artist: "A", album: nil, cover: nil))
     }
 
+    /// A real stream, cut in pieces by ffmpeg: 6 s of 44.1 kHz stereo. Two pieces give their samples one usual length, the third gives
+    /// each its own.
+    private func real(_ name: String) throws -> Data {
+        try Data(contentsOf: XCTUnwrap(Bundle.module.url(forResource: name, withExtension: nil, subdirectory: "Fixtures/flac_stream")))
+    }
+
+    func testARealStreamBecomesTheFileItsFramesMake() throws {
+        let first = try real("first.mp4"), pieces = try ["piece1.m4s", "piece2.m4s", "piece3.m4s"].map(real)
+        let stream = try FlacStream(firstPiece: first)
+        var sound = Data(), ticks: UInt64 = 0
+        for piece in pieces {
+            let read = try FlacStream.frames(of: piece)
+            for frames in read.frames { sound += frames }
+            ticks += read.ticks
+        }
+        XCTAssertEqual(ticks, 6 * 44_100)
+        let file = stream.start(ticks: ticks, tags: nil) + sound
+        XCTAssertEqual(said(file), 264_600)
+        // The very bytes of a file made apart from this code, which ffmpeg decodes to the stream's own samples.
+        XCTAssertEqual(SHA256.hash([UInt8](file)).map { String(format: "%02x", $0) }.joined(), "ce283e31c89e9496d9d12f0e881d9f8a95a4ae73b339e068b0569e0ff1925840")
+        // The stream as one file reads the same.
+        let whole = first + pieces.joined()
+        let all = try FlacStream.frames(of: whole)
+        XCTAssertEqual(try FlacStream(firstPiece: whole).start(ticks: all.ticks, tags: nil) + all.frames.joined(), file)
+    }
+
     func testAWholeFlacFileTakesNewWordsAndKeepsItsSound() throws {
         // Its facts, where to seek, old words, an old cover and padding, then the sound.
         let old = Flac.file(blocks: [(0, Made.facts(123)), (3, [9, 9, 9]), (4, [0, 0, 0, 0, 0, 0, 0, 0]), (6, [1]), (1, [0, 0, 0, 0])]) + Array("SOUND".utf8)
