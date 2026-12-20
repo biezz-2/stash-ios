@@ -266,6 +266,34 @@ final class LosslessDownloadsTests: XCTestCase {
         XCTAssertEqual(Set(youtube), ["a", "b"])
     }
 
+    /// A made-up config, signed as Stash's is (`openssl dgst -sha256 -sign`, the signature in base64 beside it) with a key made for
+    /// this test and thrown away: the phone's own check takes it, and takes nothing else.
+    func testThePhoneChecksTheConfigsSignature() async throws {
+        let config = Data(#"{"updated_at": 1700000000, "relay_key": "made-up", "tidal_relay_url": "https://tidal.example/", "tidal_relay_token": "tok"}"#.utf8)
+        let signature = "MEQCIDYIw0pa8kYXPGgz3OP4K6L8Y8G9SHkD268eas87oZSQAiBr1s3KjtBHfTTyyAM4pPoJlB3v24baYaL5fA4kKty0YA=="
+        let key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEXnxHfwgxiMD4KqANhI19qsRhw/aMKOZds3k4NLwEaQ+YFgpOF1UeGt4RBVkcVOCfsryjuVUq6UvnjOyO17gSxg=="
+        func fetch(_ bytes: Data, _ signature: String, key: String) async throws -> StashConfig {
+            try await StashConfig.fetch(from: URL(string: "https://stash.invalid/config.json")!, key: key, floor: 0, agent: "Stash/0 (iPhone)", send: { request in
+                let body = request.url!.pathExtension == "sig" ? Data(signature.utf8) : bytes
+                return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }, verify: Lossless.verify).1
+        }
+        let read = try await fetch(config, signature + "\n", key: key)
+        XCTAssertEqual(read.updatedAt, 1_700_000_000)
+        XCTAssertEqual(read.tidalLinks.map(\.absoluteString), ["https://tidal.example/v1/tok/manifest.json"])
+
+        // One byte changed, another key, or no signature at all: refused.
+        var changed = config
+        changed[changed.count - 3] ^= 1
+        for (bytes, sig, with) in [(changed, signature, key), (config, String(signature.reversed()), key), (config, "", key),
+                                   (config, signature, key.replacingOccurrences(of: "A", with: "B"))] {
+            do {
+                _ = try await fetch(bytes, sig, key: with)
+                XCTFail("taken")
+            } catch { XCTAssertEqual(error as? StashConfig.Problem, .notSigned) }
+        }
+    }
+
     func testABusyTidalIsWaitedFor() async throws {
         await tidal.set(problem: .busy(seconds: 90))
         try await keep(["a"])

@@ -172,7 +172,7 @@ struct ChoiceSheet<Value: Hashable>: View {
             .padding(.bottom, 16)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .presentationDetents([.height(CGFloat(92 + 64 * choices.count))])
+        .presentationDetents([.height(CGFloat(80 + 62 * choices.count))])
         .presentationDragIndicator(.visible)
         .presentationBackground(Color(palette.elevated))
     }
