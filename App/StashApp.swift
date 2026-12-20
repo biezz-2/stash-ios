@@ -180,6 +180,11 @@ enum DebugLaunch {
         player.play(library.tracks, from: 1)
         player.seek(to: player.duration * 0.4)
         library.message = nil
+        // `-home full`: every rail of Home has something on it.
+        guard UserDefaults.standard.string(forKey: "home") == "full" else { return }
+        await sync.load()
+        await sync.pick(sync.playlists.filter { $0.kind == .mix && !$0.isOn }.map(\.id), true)
+        if !library.tracks.contains(where: \.isLiked) { for t in library.tracks.prefix(2) { library.toggleLike(t.id) } }
     }
 }
 #endif
