@@ -8,7 +8,7 @@ struct PretendService: MusicService {
     /// Stays in the middle of a sync.
     let isSlow: Bool
 
-    private static func art(_ n: Int) -> String {
+    static func art(_ n: Int) -> String {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 240)).image { context in
             UIColor(hue: CGFloat(n * 37 % 100) / 100, saturation: 0.65, brightness: 0.7, alpha: 1).setFill()
             context.fill(CGRect(x: 0, y: 0, width: 240, height: 240))

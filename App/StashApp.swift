@@ -10,6 +10,7 @@ struct StashApp: App {
     @State private var sync: SyncModel
     @State private var downloads: Downloads
     @State private var downloadSettings: DownloadSettings
+    @State private var search: Search
     @Environment(\.scenePhase) private var scene
 
     init() {
@@ -32,6 +33,11 @@ struct StashApp: App {
         let downloads = Downloads(library: library, settings: downloadSettings)
         #endif
         _downloadSettings = State(initialValue: downloadSettings)
+        #if DEBUG
+        _search = State(initialValue: Search(catalog: DebugLaunch.catalog() ?? .youTube(send: Downloads.send)))
+        #else
+        _search = State(initialValue: Search(catalog: .youTube(send: Downloads.send)))
+        #endif
         _downloads = State(initialValue: downloads)
         sync.onChange = { downloads.start() }
         downloads.onArrival = { Task { await sync.load() } }
@@ -49,6 +55,7 @@ struct StashApp: App {
                 .environment(sync)
                 .environment(downloads)
                 .environment(downloadSettings)
+                .environment(search)
                 .onChange(of: scene, initial: true) { _, now in
                     switch now {
                     case .active:
@@ -106,6 +113,33 @@ enum DebugLaunch {
                         sound: { _, _ in throw TidalProblem.spent(until: resets) },
                         pieces: { _ in "" },
                         allowance: { _ in Allowance(used: isSpent ? 300 : 212, limit: 300, resetsAt: resets) })
+    }
+
+    /// A made-up catalogue: no screenshot may ask the real YouTube.
+    static func catalog() -> Catalog? {
+        guard UserDefaults.standard.string(forKey: "tab") != nil else { return nil }
+        func song(_ n: Int, _ title: String, album: String = "Switchboard") -> RemoteTrack {
+            RemoteTrack(id: "pretendsng\(n)", title: title, artists: n == 2 ? ["Marlow Vane", "Ines Okoro"] : ["Marlow Vane"], album: album, artURL: PretendService.art(n + 30),
+                        durationMs: 180_000 + n * 7000, explicit: n == 3 ? true : nil)
+        }
+        let artist = FoundArtist(id: "UCpretend", name: "Marlow Vane", picture: PretendService.art(41), audience: "2.4M monthly audience")
+        let albums = ["Switchboard", "Night Drive", "Paper Lanterns", "Low Tide"].enumerated().map { n, title in
+            FoundAlbum(id: "MPREb_pretend\(n)", title: title, artist: "Marlow Vane", cover: PretendService.art(n + 50), year: "\(2024 - n)", kind: n == 3 ? "EP" : "Album", explicit: n == 0)
+        }
+        let titles = ["Switchboard", "Glass Hours", "Signal Fire", "Quiet Machines", "Half Light", "Northbound", "Static Bloom", "Afterimage"]
+        let songs = titles.enumerated().map { song($0 + 1, $1) }
+        return Catalog(search: { words in
+            if words.lowercased().contains("nothing") { return Found() }
+            return Found(top: .artist(artist), songs: songs, artists: [FoundArtist(id: "UCpretend2", name: "Ines Okoro", picture: PretendService.art(44)),
+                                                                   FoundArtist(id: "UCpretend3", name: "The Lanterns", picture: nil)], albums: albums)
+        }, album: { id in
+            let album = albums.first { $0.id == id } ?? albums[0]
+            return AlbumPage(album: album, artistID: artist.id, songs: songs.map { var s = $0; s.album = album.title; s.artURL = album.cover; return s }, length: "8 songs \u{2022} 27 minutes",
+                             about: "The third album by Marlow Vane, recorded over one winter.")
+        }, artist: { _ in
+            ArtistPage(artist: artist, about: "Marlow Vane writes slow songs for late drives.", songs: songs.prefix(5).map { var s = $0; s.durationMs = 0; return s },
+                       albums: Array(albums.prefix(3)), singles: Array(albums.suffix(1)))
+        })
     }
 
     /// Downloads that ask nobody: four songs come in, one can't be found, and the rest stay partway.

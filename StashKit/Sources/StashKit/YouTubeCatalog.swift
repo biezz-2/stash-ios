@@ -53,6 +53,10 @@ public struct AlbumPage: Equatable, Sendable {
     /// "16 songs • 45 minutes", as YouTube words it.
     public var length: String?
     public var about: String?
+
+    public init(album: FoundAlbum, artistID: String? = nil, songs: [RemoteTrack], length: String? = nil, about: String? = nil) {
+        self.album = album; self.artistID = artistID; self.songs = songs; self.length = length; self.about = about
+    }
 }
 
 /// An artist's page.
@@ -63,6 +67,10 @@ public struct ArtistPage: Equatable, Sendable {
     public var songs: [RemoteTrack]
     public var albums: [FoundAlbum]
     public var singles: [FoundAlbum]
+
+    public init(artist: FoundArtist, about: String? = nil, songs: [RemoteTrack] = [], albums: [FoundAlbum] = [], singles: [FoundAlbum] = []) {
+        self.artist = artist; self.about = about; self.songs = songs; self.albums = albums; self.singles = singles
+    }
 }
 
 /// YouTube Music's catalogue, read signed out like the rest of `YouTubeSound`: nothing looked up lands in the listener's history.

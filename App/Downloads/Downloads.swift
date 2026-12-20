@@ -32,6 +32,8 @@ final class Downloads {
     private(set) var waitingCount = 0
     private(set) var failedCount = 0
     private(set) var hold: Hold?
+    /// Goes up each time the queue has been read again: a page that shows where songs stand looks again then.
+    private(set) var changes = 0
 
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let queue: DownloadQueue?
@@ -161,6 +163,15 @@ final class Downloads {
     /// Takes a song off the queue, until its playlist is picked again.
     func cancel(_ id: Int64) { change({ try await $0.cancel(id) }) { self.works[id]?.cancel() } }
     func cancelAll() { change({ try await $0.cancelAll() }) { for work in self.works.values { work.cancel() } } }
+    /// Wants these songs from Search on this phone: they wait with the rest.
+    func pick(_ songs: [RemoteTrack]) { if !songs.isEmpty { change { try await $0.pick(songs) } } }
+
+    /// Where songs from Search stand, by their video.
+    func standing(of videos: [String]) async -> [String: Standing] {
+        guard let queue, !videos.isEmpty else { return [:] }
+        return (try? await queue.standing(of: videos)) ?? [:]
+    }
+
     func retry(_ id: Int64? = nil) {
         if let id { breaks[id] = nil } else { breaks = [:] }
         change { try await $0.retry(id) }
@@ -191,6 +202,7 @@ final class Downloads {
             // One may have been taken up since the queue was read.
             let busy = Set(active.map(\.id))
             (waitingCount, failedCount, waiting, ended) = (counts.waiting, counts.failed, next.filter { !busy.contains($0.id) }, last)
+            changes &+= 1
         } catch { library.message = "The downloads couldn't be read. \(error)" }
     }
 

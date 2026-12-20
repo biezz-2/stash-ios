@@ -115,6 +115,7 @@ private struct TabRoot: View {
         Group {
             switch tab {
             case .library: LibraryPage(openTab: openTab)
+            case .search: SearchPage()
             case .sync: SyncPage()
             case .settings: SettingsPage()
             default: header

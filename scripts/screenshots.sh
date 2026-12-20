@@ -47,6 +47,12 @@ shot dark-artist 5 -tab library -demo YES -chip artists -group 'Marlow Vane'
 shot dark-album 5 -tab library -demo YES -chip albums -group Switchboard
 shot dark-liked 5 -tab library -demo YES -chip liked
 shot dark-home 5 -tab home -demo YES
+shot dark-search 5 -tab search
+shot dark-search-results 6 -tab search -search 'marlow vane'
+shot dark-search-picked 8 -tab search -search 'marlow vane' -pick YES -pretend YES
+shot dark-search-album 7 -tab search -search 'marlow vane' -album YES
+shot dark-search-artist 7 -tab search -search 'marlow vane' -artist YES
+shot dark-search-nothing 5 -tab search -search 'nothing here'
 shot dark-accounts 5 -tab settings -page accounts
 shot dark-settings-lossless 5 -tab settings -lossless YES
 shot dark-audio 5 -tab settings -page audio -lossless YES
@@ -61,6 +67,8 @@ shot light-player 5 -tab library -demo YES -sheet player
 shot light-settings 5 -tab settings -demo YES
 shot light-accounts 5 -tab settings -page accounts -demo YES -accounts YES
 shot light-audio 5 -tab settings -page audio -lossless YES
+shot light-search-results 6 -tab search -search 'marlow vane'
+shot light-search-album 7 -tab search -search 'marlow vane' -album YES
 shot light-sync-expired 5 -tab sync -accounts YES
 shot light-sync-choose 5 -tab sync -accounts YES -choose spotify
 shot light-after-restart 5 -tab library
