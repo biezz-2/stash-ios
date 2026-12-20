@@ -84,7 +84,7 @@ struct AlbumView: View {
                 .buttonStyle(.plain)
                 .disabled(page.artistID == nil)
             }
-            Text([page.album.kind ?? "Album", page.album.year ?? "", page.length ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+            Text([page.album.kind ?? "Album", page.album.year ?? "", (page.length ?? "").replacingOccurrences(of: " \u{2022} ", with: " · ")].filter { !$0.isEmpty }.joined(separator: " · "))
                 .stashFont(.bodySmall).foregroundStyle(Color(palette.textSecondary))
             Button { downloads.pick(missing) } label: {
                 Label(missing.isEmpty ? (here == page.songs.count ? "Downloaded" : "Downloading \(wanted - here) of \(page.songs.count)") : (wanted == 0 ? "Download all" : "Download the rest"),
