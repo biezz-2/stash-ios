@@ -14,7 +14,7 @@ The Android app, rebuilt in Swift: the same screens, names and look. Each screen
 3. **Connect (built).** Spotify and YouTube Music sign-in, logins in the Keychain. *Still to prove: a real sign-in, which needs a real account.*
 4. **Sync (in progress).** Playlists, mixes and liked songs; the Sync tab. *Left: stacking mixes, undo.*
 5. **Download (in progress).** Matching, YouTube's AAC, tagging, the queue and its page. *Left: the lossless sources.*
-6. **Search and Home (in progress).** Search: YouTube Music's songs, artists and albums, each to download. *Left: Home; listening to a result before it is downloaded.*
+6. **Search and Home (built).** Search: YouTube Music's songs, artists and albums, each to download. Home: the playlists kept on the phone, Liked Songs, and the services' mixes on Android's rails. *Left: listening to a result before it is downloaded; Home's discovery sections (Daily Discover, Stash mixes, new releases), which need streaming and the recommendations engine.*
 
 ## Known differences from Android
 

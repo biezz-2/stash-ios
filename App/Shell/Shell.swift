@@ -104,43 +104,23 @@ private struct Notice: View {
     }
 }
 
-/// A tab's first page. The ones with only a header are still to be built from their Android screens (docs/PLAN.md).
+/// A tab's first page.
 private struct TabRoot: View {
     let tab: StashTab
     let openTab: (StashTab) -> Void
     @Environment(\.palette) private var palette
-    @Environment(\.album) private var album
 
     var body: some View {
         Group {
             switch tab {
+            case .home: HomePage(openTab: openTab)
             case .library: LibraryPage(openTab: openTab)
             case .search: SearchPage()
             case .sync: SyncPage()
             case .settings: SettingsPage()
-            default: header
             }
         }
         .background(Color(palette.background).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Group {
-                if tab == .home {
-                    Image("Wordmark").resizable().scaledToFit().frame(height: 37)
-                        .foregroundStyle(album.isPlaying ? album.ink : Color(palette.text))
-                        .accessibilityLabel("Stash")
-                } else {
-                    Text(tab.title).stashFont(.headline)
-                }
-            }
-            .accessibilityAddTraits(.isHeader)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

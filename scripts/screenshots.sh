@@ -25,6 +25,7 @@ shot() { # <name> <seconds to wait> <launch arguments...>
 }
 
 xcrun simctl ui "$PHONE" appearance dark
+shot dark-home-empty 4 -tab home
 shot dark-library-empty 4 -tab library
 shot dark-sync-first 4 -tab sync
 shot dark-sync-ready 4 -tab sync -accounts YES -connected YES -pretend waits
@@ -46,7 +47,7 @@ shot dark-artists 5 -tab library -demo YES -chip artists
 shot dark-artist 5 -tab library -demo YES -chip artists -group 'Marlow Vane'
 shot dark-album 5 -tab library -demo YES -chip albums -group Switchboard
 shot dark-liked 5 -tab library -demo YES -chip liked
-shot dark-home 5 -tab home -demo YES
+shot dark-home 6 -tab home -demo YES
 shot dark-search 5 -tab search
 shot dark-search-results 6 -tab search -search 'marlow vane'
 shot dark-search-picked 8 -tab search -search 'marlow vane' -pick YES -pretend YES
@@ -62,6 +63,7 @@ shot dark-downloads-spent 6 -tab sync -accounts YES -connected YES -pretend slow
 shot dark-signin-spotify 12 -tab settings -page accounts -signin spotify
 shot dark-signin-youtube 12 -tab settings -page accounts -signin youtubeMusic
 xcrun simctl ui "$PHONE" appearance light
+shot light-home 6 -tab home -demo YES
 shot light-library 5 -tab library -demo YES
 shot light-player 5 -tab library -demo YES -sheet player
 shot light-settings 5 -tab settings -demo YES

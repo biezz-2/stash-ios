@@ -80,6 +80,9 @@ struct LibraryPage: View {
         }
         .navigationDestination(item: $opened) { GroupPage(group: $0) }
         .navigationDestination(item: $openedPlaylist) { PlaylistPage(playlist: $0) }
+        .onChange(of: library.show, initial: true) { _, wanted in
+            if let wanted { chip = wanted; library.show = nil }
+        }
         .task {
             await sync.load()
             #if DEBUG

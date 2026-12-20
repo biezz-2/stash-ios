@@ -8,6 +8,8 @@ final class Library {
     private(set) var tracks: [Track] = []
     /// What went wrong or what was done, for the notice at the bottom of the screen.
     var message: String?
+    /// A chip the Library tab is asked to open on: Home's Liked Songs card sets it.
+    var show: LibraryPage.Chip?
     /// "Importing 3 of 12" while files are coming in.
     private(set) var importing: (done: Int, total: Int)?
 

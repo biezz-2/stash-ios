@@ -1,0 +1,176 @@
+import StashKit
+import SwiftUI
+
+/// Home (Android's HomeScreen): the wordmark, then rails of what is kept on this phone: the playlists, and the services' mixes on the
+/// rails Android puts them on. Android's discovery sections need a recommendations engine and streaming, which the iPhone doesn't have yet.
+struct HomePage: View {
+    let openTab: (StashTab) -> Void
+    @Environment(SyncModel.self) private var sync
+    @Environment(Library.self) private var library
+    @Environment(\.palette) private var palette
+    @Environment(\.album) private var album
+    @State private var opened: Playlist?
+    @State private var all: MixRail?
+
+    /// Android's HOME_RAIL_LIMIT.
+    private static let railLimit = 12
+
+    var body: some View {
+        let picked = sync.picked
+        let playlists = picked.filter { $0.kind != .mix }
+        let liked = library.tracks.filter(\.isLiked).count
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                Image("Wordmark").resizable().scaledToFit().frame(height: 37)
+                    .foregroundStyle(album.isPlaying ? album.ink : Color(palette.text))
+                    .accessibilityLabel("Stash")
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
+                if picked.isEmpty && liked == 0 { personalize }
+                if !playlists.isEmpty || liked > 0 {
+                    HomeRail(title: "Your playlists") {
+                        if liked > 0 { Button { library.show = .liked; openTab(.library) } label: { LikedCard(count: liked) } }
+                        ForEach(playlists.prefix(Self.railLimit)) { p in Button { opened = p } label: { HomeCard(playlist: p) } }
+                    }
+                }
+                ForEach(MixRail.allCases) { rail in
+                    let mixes = picked.filter { $0.rail == rail }
+                    if !mixes.isEmpty {
+                        HomeRail(title: rail.title, seeAll: mixes.count > Self.railLimit ? { all = rail } : nil) {
+                            ForEach(mixes.prefix(Self.railLimit)) { p in Button { opened = p } label: { HomeCard(playlist: p) } }
+                        }
+                    }
+                }
+            }
+            .padding(.bottom, 24)
+        }
+        .clearsChrome()
+        .navigationDestination(item: $opened) { PlaylistPage(playlist: $0) }
+        .navigationDestination(item: $all) { MixGridPage(rail: $0) }
+        .task { await sync.load() }
+    }
+
+    /// Android's PersonalizeCard: nothing is kept on this phone yet.
+    private var personalize: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Personalize your Home").stashFont(.titleSmall)
+            Text("Connect a service and run a sync so Stash can fill your Home with your playlists and mixes.")
+                .stashFont(.body).foregroundStyle(Color(palette.textSecondary))
+            Button { openTab(.sync) } label: {
+                Text("Get started").stashFont(.bodyStrong).foregroundStyle(album.onAccent).padding(.horizontal, 20).frame(height: 40).background(album.accent, in: Capsule())
+            }
+            .buttonStyle(Pressed())
+            .padding(.top, 2)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard()
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+    }
+}
+
+/// Android's CardRail: a title, then cards that scroll sideways.
+private struct HomeRail<Cards: View>: View {
+    let title: String
+    var seeAll: (() -> Void)?
+    @ViewBuilder let cards: Cards
+    @Environment(\.album) private var album
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(title).stashFont(.titleSmall).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if let seeAll { Button("See all", action: seeAll).stashFont(.label).foregroundStyle(album.ink).buttonStyle(.plain) }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) { cards.buttonStyle(Pressed()) }.padding(.horizontal, 20)
+            }
+        }
+        .padding(.top, 16)
+    }
+}
+
+/// Android's MixRailCard: a square cover under a hairline ring, the service's dot, the name on up to two lines.
+struct HomeCard: View {
+    let playlist: Playlist
+    var side: CGFloat = 120
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            RemoteCover(url: playlist.artURL, corner: 10, size: side)
+                .frame(width: side, height: side)
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color(palette.glassBorder)) }
+                .overlay(alignment: .topLeading) {
+                    if let brand = Service(rawValue: playlist.service)?.brand { Circle().fill(Color(brand)).frame(width: 8, height: 8).padding(6) }
+                }
+            Text(playlist.name).stashFont(.label).lineLimit(2).multilineTextAlignment(.leading)
+        }
+        .frame(width: side, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Android's LikedHomeCard: a check on the album's colour, and how many songs.
+private struct LikedCard: View {
+    let count: Int
+    @Environment(\.palette) private var palette
+    @Environment(\.album) private var album
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            LinearGradient(colors: [album.accent, album.accent.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .frame(width: 120, height: 120)
+                .overlay { Image(systemName: "checkmark").font(.system(size: 38, weight: .semibold)).foregroundStyle(album.onAccent) }
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .padding(.bottom, 8)
+                .accessibilityHidden(true)
+            Text("Liked Songs").stashFont(.label)
+            Text(count == 1 ? "1 song" : "\(count) songs").font(.custom("Inter-Regular", size: 11, relativeTo: .caption2)).foregroundStyle(Color(palette.textTertiary))
+        }
+        .frame(width: 120, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// "See all": every mix of a rail, two to a row (Android's MixBrowseScreen).
+private struct MixGridPage: View {
+    let rail: MixRail
+    @Environment(SyncModel.self) private var sync
+    @Environment(\.palette) private var palette
+    @Environment(\.dismiss) private var dismiss
+    @State private var opened: Playlist?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                IconButton("chevron.left", "Back", size: 19) { dismiss() }
+                Text(rail.title).stashFont(.title).accessibilityAddTraits(.isHeader)
+                Spacer()
+            }
+            .padding(.horizontal, 8)
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 16, alignment: .top)], spacing: 20) {
+                    ForEach(sync.picked.filter { $0.rail == rail }) { p in
+                        Button { opened = p } label: { HomeCard(playlist: p, side: 140) }.buttonStyle(Pressed())
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+            }
+            .clearsChrome()
+        }
+        .background(Color(palette.background).ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(item: $opened) { PlaylistPage(playlist: $0) }
+    }
+}
