@@ -48,6 +48,11 @@ shot dark-album 5 -tab library -demo YES -chip albums -group Switchboard
 shot dark-liked 5 -tab library -demo YES -chip liked
 shot dark-home 5 -tab home -demo YES
 shot dark-accounts 5 -tab settings -page accounts
+shot dark-settings-lossless 5 -tab settings -lossless YES
+shot dark-audio 5 -tab settings -page audio -lossless YES
+shot dark-audio-quality 5 -tab settings -page audio -sheet quality -lossless YES
+shot dark-audio-flac 5 -tab settings -page audio -sheet flac -lossless YES
+shot dark-downloads-spent 6 -tab sync -accounts YES -connected YES -pretend slow -page downloads -lossless spent
 shot dark-signin-spotify 12 -tab settings -page accounts -signin spotify
 shot dark-signin-youtube 12 -tab settings -page accounts -signin youtubeMusic
 xcrun simctl ui "$PHONE" appearance light
@@ -55,6 +60,7 @@ shot light-library 5 -tab library -demo YES
 shot light-player 5 -tab library -demo YES -sheet player
 shot light-settings 5 -tab settings -demo YES
 shot light-accounts 5 -tab settings -page accounts -demo YES -accounts YES
+shot light-audio 5 -tab settings -page audio -lossless YES
 shot light-sync-expired 5 -tab sync -accounts YES
 shot light-sync-choose 5 -tab sync -accounts YES -choose spotify
 shot light-after-restart 5 -tab library

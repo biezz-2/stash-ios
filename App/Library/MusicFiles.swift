@@ -2,6 +2,36 @@ import AVFoundation
 import CryptoKit
 import StashKit
 
+/// A song's sound as it came in: files in the temporary folder, which the one who downloaded them removes.
+enum Came: Sendable {
+    /// An MP4 file of AAC, whole or in fragments.
+    case m4a(URL)
+    /// A FLAC file, or an MP4 file that holds FLAC.
+    case flac(URL)
+    /// A stream as it was sent: its first piece, which says what it is, and the pieces of sound in the order they play.
+    case pieces(first: URL, rest: [URL], isFlac: Bool)
+
+    var files: [URL] {
+        switch self {
+        case .m4a(let file), .flac(let file): [file]
+        case .pieces(let first, let rest, _): [first] + rest
+        }
+    }
+
+    var isFlac: Bool {
+        switch self {
+        case .m4a: false
+        case .flac: true
+        case .pieces(_, _, let isFlac): isFlac
+        }
+    }
+
+    func remove() { for file in files { try? FileManager.default.removeItem(at: file) } }
+}
+
+/// The file that came in is a sample of the song, not the song.
+struct OnlyASample: Error {}
+
 /// Where the songs and covers are kept, and how a file from outside becomes one of them.
 struct MusicFiles: Sendable {
     let root: URL
@@ -39,21 +69,41 @@ struct MusicFiles: Sendable {
         }
     }
 
-    /// Makes a downloaded file a song of the library: named, tagged and with its cover, so it says what it is outside Stash too. The
-    /// download itself is left where it was. Throws, leaving nothing behind, when the player couldn't play it.
-    nonisolated func keep(_ download: URL, as song: RemoteTrack, cover: Data?) async throws -> Track {
-        let name = "\(UUID().uuidString).m4a", file = music(name)
+    /// Makes what was downloaded a song of the library: named, tagged and with its cover, so it says what it is outside Stash too. The
+    /// download itself is left where it was. Throws, leaving nothing behind, when the player couldn't play it, or when it is far
+    /// shorter than the song is [listed] (in ms): a sample of it.
+    nonisolated func keep(_ came: Came, as song: RemoteTrack, cover: Data?, listed: Int = 0) async throws -> Track {
+        let name = "\(UUID().uuidString).\(came.isFlac ? "flac" : "m4a")", file = music(name)
         do {
-            try await Self.write(download, to: file, song, cover)
+            let tags = FlacTags(title: song.title, artist: song.artists.joined(separator: ", "), album: song.album.isEmpty ? nil : song.album, cover: cover)
+            switch came {
+            case .m4a(let download): try await Self.write(download, to: file, song, cover)
+            case .flac(let download): try FlacFile.write(whole: download, tags: tags, to: file)
+            case .pieces(let first, let rest, true): try FlacFile.write(first: first, pieces: rest, tags: tags, to: file)
+            case .pieces:
+                // End to end, AAC's pieces are a file in fragments, as YouTube's are.
+                let whole = URL.temporaryDirectory.appending(path: UUID().uuidString + ".m4a")
+                defer { try? FileManager.default.removeItem(at: whole) }
+                try Self.join(came.files, to: whole)
+                try await Self.write(whole, to: file, song, cover)
+            }
             let audio = try AVAudioFile(forReading: file)
             let seconds = Double(audio.length) / audio.processingFormat.sampleRate
             guard seconds > 1 else { throw CocoaError(.fileReadCorruptFile) }
+            if listed >= 60_000, seconds < 35 { throw OnlyASample() }
             return Track(title: song.title, artist: song.artists.joined(separator: ", "), album: song.album, durationMs: Int(seconds * 1000), fileName: name,
                          artName: try cover.map(keepCover), format: Self.format(audio))
         } catch {
             deleteMusic(name)
             throw error
         }
+    }
+
+    private static func join(_ parts: [URL], to whole: URL) throws {
+        guard FileManager.default.createFile(atPath: whole.path(percentEncoded: false), contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+        let out = try FileHandle(forWritingTo: whole)
+        defer { try? out.close() }
+        for part in parts { try out.write(contentsOf: try Data(contentsOf: part, options: .mappedIfSafe)) }
     }
 
     /// Copies the sound as it is into an ordinary MP4 file: YouTube's come in fragments, which not every player can read or seek in.

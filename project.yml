@@ -8,6 +8,10 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.0"
+    # Where Stash's signed config is and the public key that checks it: given when a build for phones is made, never written here.
+    # A build without them downloads from YouTube alone.
+    STASH_CONFIG_URL: ""
+    STASH_CONFIG_KEY: ""
     CURRENT_PROJECT_VERSION: "1"
 packages:
   StashKit: { path: StashKit }
@@ -28,6 +32,8 @@ targets:
         CFBundleDisplayName: Stash
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        StashConfigURL: $(STASH_CONFIG_URL)
+        StashConfigKey: $(STASH_CONFIG_KEY)
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [audio, processing]

@@ -4,31 +4,42 @@ import SwiftUI
 /// The Settings tab: a row for each page that exists so far (Android's SettingsHubScreen).
 struct SettingsPage: View {
     @Environment(Accounts.self) private var accounts
+    @Environment(DownloadSettings.self) private var downloads
     @Environment(\.palette) private var palette
     @State private var accountsOpen = UserDefaults.standard.string(forKey: "page") == "accounts"
+    @State private var audioOpen = UserDefaults.standard.string(forKey: "page") == "audio"
 
     var body: some View {
         ScrollView {
-            Button { accountsOpen = true } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "person.fill").font(.system(size: 16)).foregroundStyle(Color(palette.textSecondary)).frame(width: 18)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Accounts & Sync").stashFont(.body)
-                        Text(summary).stashFont(.bodySmall).foregroundStyle(Color(palette.textSecondary))
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .medium)).foregroundStyle(Color(palette.textTertiary))
-                }
-                .multilineTextAlignment(.leading)
-                .padding(16)
-                .contentShape(Rectangle())
+            VStack(spacing: 12) {
+                // Only where there is something to choose: a build without Stash's Tidal downloads from YouTube alone.
+                if downloads.source != nil { row("waveform", "Audio & Quality", downloads.summary) { audioOpen = true } }
+                row("person.fill", "Accounts & Sync", summary) { accountsOpen = true }
             }
-            .buttonStyle(.plain)
-            .glassCard()
             .padding(16)
         }
         .clearsChrome()
         .navigationDestination(isPresented: $accountsOpen) { AccountsPage() }
+        .navigationDestination(isPresented: $audioOpen) { AudioQualityPage() }
+    }
+
+    private func row(_ icon: String, _ title: String, _ summary: String, _ open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.system(size: 16)).foregroundStyle(Color(palette.textSecondary)).frame(width: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).stashFont(.body)
+                    Text(summary).stashFont(.bodySmall).foregroundStyle(Color(palette.textSecondary))
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .medium)).foregroundStyle(Color(palette.textTertiary))
+            }
+            .multilineTextAlignment(.leading)
+            .padding(16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .glassCard()
     }
 
     private var summary: String {

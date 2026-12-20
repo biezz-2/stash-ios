@@ -59,10 +59,15 @@ jobs:
           if-no-files-found: error
       - name: Build for a phone (unsigned, for sideloading tools that sign it)
         if: github.ref == 'refs/heads/main'
+        env:
+          # Without these the app downloads from YouTube alone.
+          CONFIG_URL: ${{ secrets.STASH_CONFIG_URL }}
+          CONFIG_KEY: ${{ secrets.STASH_CONFIG_KEY }}
         run: |
           set -o pipefail
           xcodebuild -project Stash.xcodeproj -scheme Stash -configuration Release -sdk iphoneos \
-            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -40
+            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            "STASH_CONFIG_URL=$CONFIG_URL" "STASH_CONFIG_KEY=$CONFIG_KEY" build | tail -40
           mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Stash.app Payload/ && zip -qry Stash-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main'

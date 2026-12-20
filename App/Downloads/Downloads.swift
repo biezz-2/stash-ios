@@ -15,7 +15,11 @@ final class Downloads {
         var id: Int64 { item.id }
     }
     /// What the queue waits for.
-    enum Hold: Equatable { case paused, wifi, connection, full, busy(until: Date) }
+    enum Hold: Equatable {
+        case paused, wifi, connection, full, busy(until: Date)
+        /// Today's Tidal allowance is used up, and there is more then.
+        case spent(until: Date)
+    }
     enum Reach { case none, metered, free }
 
     typealias Sound = @Sendable (SyncedSong) async throws -> SoundFile
@@ -34,6 +38,9 @@ final class Downloads {
     @ObservationIgnored private let sound: Sound
     @ObservationIgnored private let fetch: Fetch
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let settings: DownloadSettings
+    /// The listener's answer to an allowance that is used up: until it is back, songs come from YouTube.
+    @ObservationIgnored private var youtubeUntil = Date.distantPast
     /// Told when songs have come in.
     @ObservationIgnored var onArrival: () -> Void = {}
     @ObservationIgnored private var run: Task<Void, Never>?
@@ -48,9 +55,10 @@ final class Downloads {
     /// Done in this run, so the bar shows how far they are together.
     private var doneNow = 0
 
-    init(library: Library, defaults: UserDefaults = .standard, sound: Sound? = nil, fetch: Fetch? = nil, watchesNetwork: Bool = true) {
+    init(library: Library, defaults: UserDefaults = .standard, settings: DownloadSettings? = nil, sound: Sound? = nil, fetch: Fetch? = nil, watchesNetwork: Bool = true) {
         self.library = library
         self.defaults = defaults
+        self.settings = settings ?? DownloadSettings(source: nil, defaults: defaults)
         queue = try? DownloadQueue(path: library.folder.appending(path: "library.db").path(percentEncoded: false))
         let youtube = YouTubeSound(send: Self.send)
         self.sound = sound ?? { try await youtube.file(of: youtube.video(of: $0)) }
@@ -65,7 +73,7 @@ final class Downloads {
         }
     }
 
-    private static let send: Send = {
+    static let send: Send = {
         let c = URLSessionConfiguration.ephemeral
         c.httpCookieStorage = nil
         c.urlCache = nil
@@ -92,8 +100,11 @@ final class Downloads {
     func start() {
         guard hold != .paused else { return refresh() }
         guard run == nil else { startAgain = true; return }
-        // A wait for YouTube ends by itself; the others are looked at afresh.
-        if case .busy(let until) = hold, until > Date() { return refresh() }
+        // A wait for YouTube or Tidal ends by itself; the others are looked at afresh.
+        switch hold {
+        case .busy(let until), .spent(let until): if until > Date() { return refresh() }
+        default: break
+        }
         hold = nil
         startAgain = false
         doneNow = 0
@@ -130,6 +141,18 @@ final class Downloads {
     func resume() {
         defaults.set(false, forKey: "downloadsPaused")
         anyNetwork = hold != .paused || anyNetwork
+        hold = nil
+        startAgain = true
+        if run == nil { start() }
+    }
+
+    /// Whether YouTube may stand in for Tidal: the listener's own switch.
+    var mayUseYouTube: Bool { settings.asked.youtubeFallback }
+
+    /// The songs that wait for tomorrow's allowance come from YouTube instead.
+    func useYouTube() {
+        guard case .spent(let until) = hold else { return }
+        youtubeUntil = until
         hold = nil
         startAgain = true
         if run == nil { start() }
@@ -234,19 +257,11 @@ final class Downloads {
     private func came(_ part: Double, of id: Int64) { if active.first(where: { $0.id == id })?.step == .downloading { set(id, .downloading, part) } }
 
     private func download(_ item: Download, _ queue: DownloadQueue) async {
-        let id = item.id
+        let id = item.id, art = item.song.song.artURL
+        let cover = Task { await Self.cover(art) }
         do {
-            let found = try await sound(item.song)
-            set(id, .downloading, 0)
-            var request = found.request
-            request.allowsCellularAccess = anyNetwork
-            async let cover = Self.cover(item.song.song.artURL)
-            let file = try await fetch(request) { [weak self] part in await self?.came(part, of: id) }
-            defer { try? FileManager.default.removeItem(at: file) }
-            if let length = found.length, try file.resourceValues(forKeys: [.fileSizeKey]).fileSize != length { throw URLError(.networkConnectionLost) }
-            set(id, .saving)
             let files = library.musicFiles
-            let track = try await files.keep(file, as: item.song.song, cover: cover)
+            let track = try await made(item, cover)
             do {
                 try Task.checkCancellation()
                 if let added = try await queue.finish(id, with: track) {
@@ -255,7 +270,119 @@ final class Downloads {
                     onArrival()
                 } else { files.deleteMusic(track.fileName) }
             } catch { files.deleteMusic(track.fileName); throw error }
-        } catch { await settle(error, id, queue) }
+        } catch {
+            cover.cancel()
+            await settle(error, id, queue)
+        }
+    }
+
+    /// The song as a file of the library: from Stash's Tidal when the listener asks for that, and from YouTube when they don't, or when
+    /// Tidal doesn't have the song and YouTube may stand in.
+    private func made(_ item: Download, _ cover: Task<Data?, Never>) async throws -> Track {
+        let id = item.id, song = item.song.song, choice = settings.asked, files = library.musicFiles
+        if let source = settings.source, choice.quality != .youtube, Date() >= youtubeUntil {
+            do {
+                let (came, listed) = try await fromTidal(item, source, choice)
+                defer { came.remove() }
+                set(id, .saving)
+                return try await files.keep(came, as: song, cover: await cover.value, listed: listed)
+            } catch let error where choice.youtubeFallback && Self.leavesYouTube(error) {
+                set(id, .matching)
+            }
+        }
+        let found = try await sound(item.song)
+        set(id, .downloading, 0)
+        var request = found.request
+        request.allowsCellularAccess = anyNetwork
+        let file = try await fetch(request) { [weak self] part in await self?.came(part, of: id) }
+        defer { try? FileManager.default.removeItem(at: file) }
+        if let length = found.length, try file.resourceValues(forKeys: [.fileSizeKey]).fileSize != length { throw URLError(.networkConnectionLost) }
+        set(id, .saving)
+        return try await files.keep(.m4a(file), as: song, cover: await cover.value)
+    }
+
+    /// The song's sound from Stash's Tidal, downloaded, and how long Tidal says the song is (ms).
+    private func fromTidal(_ item: Download, _ source: Lossless, _ choice: DownloadChoice) async throws -> (Came, listed: Int) {
+        let id = item.id, song = item.song.song
+        guard let match = try await source.find(song) else { throw TidalProblem.miss }
+        let sound: TidalSound
+        do { sound = try await source.sound(match.id, choice) } catch {
+            settings.heard(await source.allowance(false))
+            throw error
+        }
+        settings.heard(await source.allowance(false))
+        set(id, .downloading, 0)
+        let listed = match.song.durationMs > 0 ? match.song.durationMs : song.durationMs
+        if sound.inPieces {
+            let plan = try Dash.plan(try await source.pieces(sound.url), from: sound.url)
+            let files = try await fetchAll([plan.first] + plan.pieces, id)
+            return (.pieces(first: files[0], rest: Array(files.dropFirst()), isFlac: sound.isLossless), listed)
+        }
+        var request = URLRequest(url: sound.url, timeoutInterval: 60)
+        request.allowsCellularAccess = anyNetwork
+        let file = try await fetch(request) { [weak self] part in await self?.came(part, of: id) }
+        return (sound.isLossless ? .flac(file) : .m4a(file), listed)
+    }
+
+    /// Downloads a stream's pieces, six at a time, through the same door as whole files: iOS carries on with the ones under way
+    /// while Stash is in the background. In the order asked for; nothing is left behind when one of them fails.
+    private func fetchAll(_ urls: [URL], _ id: Int64) async throws -> [URL] {
+        let fetch = fetch, cellular = anyNetwork
+        return try await withThrowingTaskGroup(of: (Int, URL).self, returning: [URL].self) { group in
+            var files = [URL?](repeating: nil, count: urls.count)
+            var next = 0, done = 0
+            do {
+                while done < urls.count {
+                    while next < urls.count, next - done < 6 {
+                        let n = next
+                        var request = URLRequest(url: urls[n], timeoutInterval: 60)
+                        request.allowsCellularAccess = cellular
+                        let piece = request
+                        group.addTask { (n, try await fetch(piece) { _ in }) }
+                        next += 1
+                    }
+                    guard let (n, file) = try await group.next() else { break }
+                    files[n] = file
+                    done += 1
+                    await self.came(Double(done) / Double(urls.count), of: id)
+                }
+            } catch {
+                group.cancelAll()
+                while let result = await group.nextResult() {
+                    if case .success(let late) = result { try? FileManager.default.removeItem(at: late.1) }
+                }
+                for file in files.compactMap({ $0 }) { try? FileManager.default.removeItem(at: file) }
+                throw error
+            }
+            return files.compactMap { $0 }
+        }
+    }
+
+    private static func isFull(_ error: any Error) -> Bool {
+        let cocoa = error as NSError
+        return (error as? CocoaError)?.code == .fileWriteOutOfSpace || (cocoa.domain == NSPOSIXErrorDomain && cocoa.code == Int(ENOSPC))
+    }
+
+    /// Whether what went wrong with Tidal leaves YouTube to try: not the network, the phone, or a wait that Tidal asks for.
+    private static func leavesYouTube(_ error: any Error) -> Bool {
+        if Task.isCancelled || error is CancellationError || error is URLError || error is ServiceProblem || error is DatabaseError || isFull(error) { return false }
+        switch error {
+        case TidalProblem.busy(_), TidalProblem.spent(_): return false
+        default: return true
+        }
+    }
+
+    /// Holds the queue until then, when it starts again by itself. [stopping]: what is under way too.
+    private func wait(_ reason: Hold, until: Date, stopping: Bool) {
+        if stopping { stop(for: reason) } else if hold == nil {
+            // Songs that Tidal has already counted come in.
+            hold = reason
+            startAgain = false
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(max(0, until.timeIntervalSinceNow) + 1))
+            if hold == reason { resumeAfterWait() }
+        }
     }
 
     /// What a download that didn't work means: for the song, or for the whole queue.
@@ -268,19 +395,24 @@ final class Downloads {
             }
         }
         if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return await queue.release(id) }
-        let cocoa = error as NSError
-        let isFull = (error as? CocoaError)?.code == .fileWriteOutOfSpace || (cocoa.domain == NSPOSIXErrorDomain && cocoa.code == Int(ENOSPC))
+        let isFull = Self.isFull(error)
         switch error {
         case SoundProblem.noMatch: await fail("Not found on YouTube Music")
         case SoundProblem.refused(let why): await fail(why.isEmpty ? "YouTube didn't give a file for this song" : "YouTube won't play this song: \(why)")
         case SoundProblem.busy:
             await queue.release(id)
             let until = Date().addingTimeInterval(300)
-            stop(for: .busy(until: until))
-            Task {
-                try? await Task.sleep(for: .seconds(301))
-                if hold == .busy(until: until) { resumeAfterWait() }
-            }
+            wait(.busy(until: until), until: until, stopping: true)
+        case TidalProblem.busy(let seconds):
+            await queue.release(id)
+            let until = Date().addingTimeInterval(Double(max(seconds, 5)))
+            wait(.busy(until: until), until: until, stopping: false)
+        case TidalProblem.spent(let until):
+            await queue.release(id)
+            wait(.spent(until: until), until: until, stopping: false)
+        case TidalProblem.miss, is OnlyASample: await fail("Not found on Tidal in that quality")
+        case TidalProblem.off, is StashConfig.Problem: await fail("Tidal downloads aren't available right now")
+        case TidalProblem.refused, is DashProblem, is NotFlac: await fail("Tidal didn't give a file for this song")
         case _ where isFull:
             await queue.release(id)
             stop(for: .full)
@@ -319,6 +451,7 @@ extension Downloads {
         case .connection: "Waiting for a connection"
         case .full: "Paused: your phone is out of space"
         case .busy(let until): "Trying again at \(until.formatted(date: .omitted, time: .shortened))"
+        case .spent(let until): "Today's Tidal allowance is used up until \(until.formatted(date: .omitted, time: .shortened))"
         case nil: nil
         }
     }

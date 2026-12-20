@@ -36,6 +36,8 @@ public struct TidalTrack: Equatable, Sendable {
     /// The best it comes in: "high" (AAC), "lossless" or "hires"; nil when the list doesn't say.
     public let best: String?
     public var isLossless: Bool { best == "lossless" || best == "hires" }
+
+    public init(id: String, song: RemoteTrack, best: String?) { self.id = id; self.song = song; self.best = best }
 }
 
 /// Where a song's sound is, and what it is.
@@ -48,6 +50,10 @@ public struct TidalSound: Equatable, Sendable {
     public let bitDepth: Int?
     public let sampleRate: Int?
     public var isLossless: Bool { codec == "flac" }
+
+    public init(url: URL, inPieces: Bool, codec: String, bitDepth: Int? = nil, sampleRate: Int? = nil) {
+        self.url = url; self.inPieces = inPieces; self.codec = codec; self.bitDepth = bitDepth; self.sampleRate = sampleRate
+    }
 }
 
 /// How much of the day's Tidal allowance an install has used.

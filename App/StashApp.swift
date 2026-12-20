@@ -9,6 +9,7 @@ struct StashApp: App {
     @State private var accounts: Accounts
     @State private var sync: SyncModel
     @State private var downloads: Downloads
+    @State private var downloadSettings: DownloadSettings
     @Environment(\.scenePhase) private var scene
 
     init() {
@@ -24,10 +25,13 @@ struct StashApp: App {
         let sync = SyncModel(folder: library.folder, accounts: accounts, client: client)
         _sync = State(initialValue: sync)
         #if DEBUG
-        let downloads = DebugLaunch.downloads(library) ?? Downloads(library: library)
+        let downloadSettings = DownloadSettings(source: DebugLaunch.lossless() ?? Lossless.built(send: Downloads.send))
+        let downloads = DebugLaunch.downloads(library, downloadSettings) ?? Downloads(library: library, settings: downloadSettings)
         #else
-        let downloads = Downloads(library: library)
+        let downloadSettings = DownloadSettings(source: Lossless.built(send: Downloads.send))
+        let downloads = Downloads(library: library, settings: downloadSettings)
         #endif
+        _downloadSettings = State(initialValue: downloadSettings)
         _downloads = State(initialValue: downloads)
         sync.onChange = { downloads.start() }
         downloads.onArrival = { Task { await sync.load() } }
@@ -44,6 +48,7 @@ struct StashApp: App {
                 .environment(accounts)
                 .environment(sync)
                 .environment(downloads)
+                .environment(downloadSettings)
                 .onChange(of: scene, initial: true) { _, now in
                     switch now {
                     case .active:
@@ -91,12 +96,24 @@ enum DebugLaunch {
         return { PretendService(service: $0, isSlow: how == "slow") }
     }
 
+    /// `-lossless YES`: a Stash Tidal that has no song, with some of today's allowance used. `-lossless spent`: with all of it used.
+    static func lossless() -> Lossless? {
+        guard let how = UserDefaults.standard.string(forKey: "lossless") else { return nil }
+        let isSpent = how == "spent"
+        // At the next full hour, so the screenshots say a whole one.
+        let resets = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 / 3600).rounded(.up) * 3600 + 3600)
+        return Lossless(find: { song in isSpent ? TidalTrack(id: "td:1", song: song, best: "lossless") : nil },
+                        sound: { _, _ in throw TidalProblem.spent(until: resets) },
+                        pieces: { _ in "" },
+                        allowance: { _ in Allowance(used: isSpent ? 300 : 212, limit: 300, resetsAt: resets) })
+    }
+
     /// Downloads that ask nobody: four songs come in, one can't be found, and the rest stay partway.
-    static func downloads(_ library: Library) -> Downloads? {
+    static func downloads(_ library: Library, _ settings: DownloadSettings) -> Downloads? {
         // Every screenshot names its tab. None of them may look for the made-up songs on the real YouTube.
         guard UserDefaults.standard.string(forKey: "tab") != nil else { return nil }
         let comesIn = pretend != nil
-        return Downloads(library: library, sound: { song in
+        return Downloads(library: library, settings: settings, sound: { song in
             if song.song.id.hasSuffix("3") { throw SoundProblem.noMatch }
             return SoundFile(url: URL(string: "https://stash.invalid/\(song.id)")!, length: nil)
         }, fetch: { request, progress in
