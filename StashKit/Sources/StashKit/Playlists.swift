@@ -31,12 +31,13 @@ extension LibraryStore {
     static let artistMark = "\u{1F}"
 
     /// The playlists to show. One the service no longer lists is left out, but keeps its switch and songs in case it comes back.
+    /// The list of songs picked one by one isn't a playlist to show (`Picked.swift`).
     public func playlists() throws -> [Playlist] {
         try db.query("""
             SELECT id, service, ref, name, kind, art_url, is_on, synced_at,
                 CASE WHEN synced_at IS NULL THEN listed_count ELSE (SELECT COUNT(*) FROM playlist_songs WHERE playlist_id = playlists.id) END,
                 (SELECT COUNT(*) FROM playlist_songs p JOIN songs s ON s.id = p.song_id WHERE p.playlist_id = playlists.id AND s.track_id IS NOT NULL)
-            FROM playlists WHERE is_gone = 0
+            FROM playlists WHERE is_gone = 0 AND service <> 'stash'
             ORDER BY service, CASE kind WHEN 'liked' THEN 0 WHEN 'playlist' THEN 1 ELSE 2 END, id
             """) { r in
             Playlist(id: r.int(0), service: r.text(1) ?? "", ref: r.text(2) ?? "", name: r.text(3) ?? "", kind: r.text(4).flatMap(Playlist.Kind.init) ?? .playlist,
@@ -109,7 +110,7 @@ extension LibraryStore {
     }
 
     /// Adds or updates a service's song, and returns its id.
-    private func file(_ s: RemoteTrack, of service: String) throws -> Int64 {
+    func file(_ s: RemoteTrack, of service: String) throws -> Int64 {
         try db.query("""
             INSERT INTO songs (service, ref, title, artists, album, art_url, duration_ms, explicit, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (service, ref) DO UPDATE SET title = excluded.title, artists = excluded.artists, album = excluded.album,

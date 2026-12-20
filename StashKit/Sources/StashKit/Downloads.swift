@@ -84,8 +84,8 @@ extension LibraryStore {
 
 /// The downloads' own connection to the library, off the main thread.
 public actor DownloadQueue {
-    private let store: LibraryStore
-    private let now: @Sendable () -> Date
+    let store: LibraryStore
+    let now: @Sendable () -> Date
     private var here: SongsHere?
     /// Handed out by `next`, and neither finished nor given back.
     private var busy = Set<Int64>()
