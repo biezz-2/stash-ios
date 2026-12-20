@@ -159,15 +159,15 @@ extension YouTubeMusicClient {
                            durationMs: length.flatMap(milliseconds) ?? 0, explicit: badges.contains("MUSIC_EXPLICIT_BADGE") ? true : nil)
     }
 
-    private static func runs(_ row: JSON, _ n: Int) -> JSON? {
+    static func runs(_ row: JSON, _ n: Int) -> JSON? {
         guard let columns = row["flexColumns"]?.array, n < columns.count else { return nil }
         return columns[n]["musicResponsiveListItemFlexColumnRenderer"]?["text"]?["runs"]
     }
 
-    private static func column(_ row: JSON, _ n: Int) -> String? { runs(row, n).flatMap { text(.object(["runs": $0])) } }
+    static func column(_ row: JSON, _ n: Int) -> String? { runs(row, n).flatMap { text(.object(["runs": $0])) } }
 
     /// The largest picture, asked for at a size that looks right full screen.
-    private static func cover(_ picture: JSON?) -> String? {
+    static func cover(_ picture: JSON?) -> String? {
         let all = picture?["musicThumbnailRenderer"]?["thumbnail"]?["thumbnails"]?.array ?? []
         let best = all.max { ($0["width"]?.number ?? 0) < ($1["width"]?.number ?? 0) }
         return best?["url"]?.text?.replacingOccurrences(of: "=w[0-9]+-h[0-9]+", with: "=w544-h544", options: .regularExpression)

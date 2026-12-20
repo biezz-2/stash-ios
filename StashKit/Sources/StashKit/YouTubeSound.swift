@@ -115,7 +115,7 @@ public actor YouTubeSound {
         return shelves.flatMap { ($0["musicShelfRenderer"] ?? $0["itemSectionRenderer"])?["contents"]?.array ?? [] }.compactMap(song)
     }
 
-    private static func song(_ item: JSON) -> RemoteTrack? {
+    static func song(_ item: JSON) -> RemoteTrack? {
         guard var song = YouTubeMusicClient.track(item), isVideo(song.id), let row = item["musicResponsiveListItemRenderer"] else { return nil }
         let kinds = row.all(["musicVideoType"]).compactMap(\.text)
         if kinds.contains(where: { $0.hasSuffix("_UGC") || $0.hasSuffix("_PODCAST_EPISODE") }) { return nil }
@@ -141,12 +141,12 @@ public actor YouTubeSound {
     // MARK: Asking
 
     /// One of YouTube's apps, as a request names it.
-    private struct App {
+    struct App {
         let name, version, number, agent: String
         var device: [String: String] = [:]
     }
 
-    private static let web = App(name: "WEB_REMIX", version: "", number: "67",
+    static let web = App(name: "WEB_REMIX", version: "", number: "67",
                                  agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
     private static let apps = [
         App(name: "ANDROID_VR", version: "1.60.19", number: "28",
@@ -158,7 +158,7 @@ public actor YouTubeSound {
             device: ["deviceMake": "Apple", "deviceModel": "iPad7,6", "osName": "iPadOS", "osVersion": "17.7.10.21H450"]),
     ]
 
-    private func ask(_ app: App, _ action: String, _ fields: [String: Any]) async throws -> JSON {
+    func ask(_ app: App, _ action: String, _ fields: [String: Any]) async throws -> JSON {
         guard now() >= quietUntil else { throw SoundProblem.busy }
         let isWeb = app.number == "67"
         guard let url = URL(string: "https://\(isWeb ? "music" : "www").youtube.com/youtubei/v1/\(action)?prettyPrint=false") else { throw ServiceProblem.unreadable }
