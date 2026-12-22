@@ -13,6 +13,7 @@ enum AutoSync {
     static func register(_ sync: SyncModel, _ downloads: Downloads) {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
             MainActor.assumeIsolated {
+                Journal.shared.note("sync", "iOS woke Stash for it")
                 let work = Task {
                     plan(sync.schedule)
                     await sync.catchUp()
@@ -23,6 +24,7 @@ enum AutoSync {
                 }
                 task.expirationHandler = {
                     Task { @MainActor in
+                        Journal.shared.note("sync", "iOS took its time back")
                         sync.stop()
                         downloads.suspend()
                         work.cancel()

@@ -1,8 +1,15 @@
 *.xcodeproj
 App/Info.plist
 .build/
+__pycache__/
 build/
 DerivedData/
 .DS_Store
 xcuserdata/
 Package.resolved
+# Signing material, built apps and private settings never belong here.
+*.p12
+*.p8
+*.mobileprovision
+*.ipa
+.env

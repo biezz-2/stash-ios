@@ -13,8 +13,21 @@ The Android app, rebuilt in Swift: the same screens, names and look. Each screen
    the lock screen, background audio. Useful alone, and it proves the audio engine before anything depends on it.
 3. **Connect (built).** Spotify and YouTube Music sign-in, logins in the Keychain. *Still to prove: a real sign-in, which needs a real account.*
 4. **Sync (in progress).** Playlists, mixes and liked songs; the Sync tab. *Left: stacking mixes, undo.*
-5. **Download (in progress).** Matching, YouTube's AAC, tagging, the queue and its page. *Left: the lossless sources.*
+5. **Download (built).** Matching, Stash's Tidal (FLAC or AAC), YouTube's AAC, tagging, the queue and its page.
 6. **Search and Home (built).** Search: YouTube Music's songs, artists and albums, each to download. Home: the playlists kept on the phone, Liked Songs, and the services' mixes on Android's rails. *Left: listening to a result before it is downloaded; Home's discovery sections (Daily Discover, Stash mixes, new releases), which need streaming and the recommendations engine.*
+7. **About & Help (built).** The version and the licences; a log of what Stash did, a report the listener reads before sharing it, and crash reports from iOS. The log
+   never holds names, passwords or the addresses of Stash's own servers. *Left: a first beta people can install.*
+
+## Getting a beta out
+
+1. Merge into `main`. Its build leaves `Stash-unsigned.ipa`, numbered by the run, and the symbols that read its crash reports.
+   Take it from that build only, never "the newest file of that name": builds of other people's pull requests land in the same list.
+   `gh run list -w CI -b main -e push -s success -L 1` names the run.
+2. Put the .ipa where anybody can fetch it, and list it for AltStore and SideStore:
+   `python3 scripts/altstore_source.py Stash-unsigned.ipa <its address> <what is new, a text file> source.json`. The version, the build
+   number and every permission are read from the app, because AltStore refuses one that says anything else than its source.
+3. People add the source's address in AltStore or SideStore and install Stash from it. The tool signs it with their own Apple ID, again every
+   week, and offers the next version by itself.
 
 ## Known differences from Android
 

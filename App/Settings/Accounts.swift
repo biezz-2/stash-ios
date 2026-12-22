@@ -97,7 +97,9 @@ final class Accounts {
                 return
             }
             try keep(SignIn(secret: secret, profile: who), for: service)
+            Journal.shared.note("accounts", "\(service.name) connected")
         } catch {
+            Journal.shared.note("accounts", "\(service.name) didn't connect: \(Journal.words(error))")
             problem = Problem(title: "\(service.name) isn't connected", message: Self.explain(error, service))
         }
     }
@@ -106,6 +108,7 @@ final class Accounts {
         do {
             try store.remove(service.rawValue)
             signIns[service] = nil
+            Journal.shared.note("accounts", "\(service.name) disconnected")
         } catch { problem = Problem(title: "\(service.name) is still connected", message: "The sign-in couldn't be removed from this phone. Try again.") }
         show(service)
     }
@@ -118,6 +121,7 @@ final class Accounts {
                 // Unless it was disconnected or signed in again meanwhile.
                 guard signIns[service] == signIn, state(service) != .connecting else { continue }
                 signIn.expired = true
+                Journal.shared.note("accounts", "\(service.name): the sign-in no longer works")
                 try? keep(signIn, for: service)
                 show(service)
             } catch {}
@@ -160,7 +164,7 @@ final class Accounts {
     nonisolated static func ask(_ service: Service, _ secret: String) async throws -> AccountProfile { try await client(service, secret).profile() }
 
     nonisolated private static func client(_ service: Service, _ secret: String) throws -> any MusicService {
-        let send: Send = { request in
+        let send = Journal.shared.noting(service.name) { request in
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw ServiceProblem.unreadable }
             return (data, http)

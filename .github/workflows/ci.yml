@@ -1,4 +1,4 @@
-# StashKit's tests run on Linux (cheap); the app is built on a Mac, which costs ten times the minutes in a private repo.
+# StashKit's tests run on Linux; the app is built and tried on a Mac.
 name: CI
 
 on:
@@ -33,6 +33,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s scripts
       - run: brew install xcodegen
       - run: xcodegen generate
       # Signed to run locally: the Keychain refuses an app with no signature at all.
@@ -67,11 +68,15 @@ jobs:
           set -o pipefail
           xcodebuild -project Stash.xcodeproj -scheme Stash -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
-            "STASH_CONFIG_URL=$CONFIG_URL" "STASH_CONFIG_KEY=$CONFIG_KEY" build | tail -40
+            "STASH_CONFIG_URL=$CONFIG_URL" "STASH_CONFIG_KEY=$CONFIG_KEY" "CURRENT_PROJECT_VERSION=$GITHUB_RUN_NUMBER" build | tail -40
           mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Stash.app Payload/ && zip -qry Stash-unsigned.ipa Payload
+          # Finds the lines of the source behind a crash report of this build.
+          (cd build/Build/Products/Release-iphoneos && zip -qry "$GITHUB_WORKSPACE/Stash.dSYM.zip" Stash.app.dSYM)
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main'
         with:
           name: stash-unsigned-ipa
-          path: Stash-unsigned.ipa
+          path: |
+            Stash-unsigned.ipa
+            Stash.dSYM.zip
           if-no-files-found: error

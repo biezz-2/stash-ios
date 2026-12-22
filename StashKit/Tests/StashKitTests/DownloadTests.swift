@@ -18,7 +18,7 @@ private actor FakeYouTube {
         if let body { bodies.append(body) }
         let client = body?["context"]?["client"]
         let key = r.url!.path.hasSuffix("search") ? (body?["params"] == nil ? "search all" : "search")
-            : r.url!.path.hasSuffix("player") ? (client?["deviceModel"]?.text ?? "") : "file"
+            : r.url!.path.hasSuffix("player") ? (client?["clientName"]?.text ?? "") : "file"
         asked.append(key)
         guard let (status, text) = answers[key] else { throw URLError(.badServerResponse) }
         return (Data(text.utf8), HTTPURLResponse(url: r.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
@@ -93,8 +93,8 @@ final class YouTubeSoundTests: XCTestCase {
 
     func testTheBestPlainAACIsTakenAndTheAppThatGaveItIsAskedFirst() async throws {
         // The first app's file plays a megabyte and then refuses; the second's is fine.
-        await youtube.set("Quest 3", Self.refused("LOGIN_REQUIRED", "Sign in to confirm you’re not a bot"))
-        await youtube.set("iPhone16,2", Self.playable("https://v.example/aac"))
+        await youtube.set("IOS_PRODUCER", Self.refused("LOGIN_REQUIRED", "Sign in to confirm you’re not a bot"))
+        await youtube.set("VISIONOS", Self.playable("https://v.example/aac"))
         await youtube.set("file", 206, "x")
         let sound = sound()
         let file = try await sound.file(of: "dQw4w9WgXcQ")
@@ -102,27 +102,27 @@ final class YouTubeSoundTests: XCTestCase {
         XCTAssertEqual(file.request.value(forHTTPHeaderField: "Range"), "bytes=0-999")
         _ = try await sound.file(of: "dQw4w9WgXcQ")
         let asked = await youtube.asked, last = await youtube.bodies.last
-        XCTAssertEqual(asked, ["Quest 3", "iPhone16,2", "file", "iPhone16,2", "file"])
+        XCTAssertEqual(asked, ["IOS_PRODUCER", "VISIONOS", "file", "VISIONOS", "file"])
         XCTAssertEqual(last?["context"]?["client"]?["visitorData"]?.text, "V1")
     }
 
     func testAFileThatStopsPartwayIsPassedOver() async throws {
-        for app in ["Quest 3", "iPhone16,2", "iPad7,6"] { await youtube.set(app, Self.playable("https://v.example/aac")) }
+        for app in ["IOS_PRODUCER", "VISIONOS", "ANDROID_VR", "IOS"] { await youtube.set(app, Self.playable("https://v.example/aac")) }
         await youtube.set("file", 403, "")
         do { _ = try await sound().file(of: "dQw4w9WgXcQ"); XCTFail() } catch { XCTAssertEqual(error as? SoundProblem, .refused("")) }
         let asked = await youtube.asked
-        XCTAssertEqual(asked.filter { $0 == "file" }.count, 3)
+        XCTAssertEqual(asked.filter { $0 == "file" }.count, 4)
     }
 
     func testRefusals() async throws {
         // Gone: the other apps aren't asked.
-        await youtube.set("Quest 3", Self.refused("ERROR", "This video is unavailable"))
+        await youtube.set("IOS_PRODUCER", Self.refused("ERROR", "This video is unavailable"))
         do { _ = try await sound().file(of: "dQw4w9WgXcQ"); XCTFail() } catch { XCTAssertEqual(error as? SoundProblem, .refused("This video is unavailable")) }
         var asked = await youtube.asked
-        XCTAssertEqual(asked, ["Quest 3"])
+        XCTAssertEqual(asked, ["IOS_PRODUCER"])
 
         // Every app asks whether it's a bot: YouTube is left alone for four minutes.
-        for app in ["Quest 3", "iPhone16,2", "iPad7,6"] { await youtube.set(app, Self.refused("LOGIN_REQUIRED", "Sign in to confirm you're not a bot")) }
+        for app in ["IOS_PRODUCER", "VISIONOS", "ANDROID_VR", "IOS"] { await youtube.set(app, Self.refused("LOGIN_REQUIRED", "Sign in to confirm you're not a bot")) }
         let clock = Clock(), sound = sound(now: { clock.date })
         await youtube.clear()
         for wait in [0.0, 200] {
@@ -130,12 +130,12 @@ final class YouTubeSoundTests: XCTestCase {
             do { _ = try await sound.file(of: "dQw4w9WgXcQ"); XCTFail() } catch { XCTAssertEqual(error as? SoundProblem, .busy) }
         }
         asked = await youtube.asked
-        XCTAssertEqual(asked.count, 3)
+        XCTAssertEqual(asked.count, 4)
         clock.date += 60
-        await youtube.set("Quest 3", 429, "")
+        await youtube.set("IOS_PRODUCER", 429, "")
         do { _ = try await sound.file(of: "dQw4w9WgXcQ"); XCTFail() } catch { XCTAssertEqual(error as? SoundProblem, .busy) }
         asked = await youtube.asked
-        XCTAssertEqual(asked.count, 4)
+        XCTAssertEqual(asked.count, 5)
     }
 }
 

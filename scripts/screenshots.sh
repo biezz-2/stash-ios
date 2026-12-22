@@ -60,6 +60,9 @@ shot dark-settings-lossless 5 -tab settings -lossless YES
 shot dark-audio 5 -tab settings -page audio -lossless YES
 shot dark-audio-quality 5 -tab settings -page audio -sheet quality -lossless YES
 shot dark-audio-flac 5 -tab settings -page audio -sheet flac -lossless YES
+shot dark-about 5 -tab settings -page about
+shot dark-about-notices 5 -tab settings -page about -sheet notices
+shot dark-diagnostics 7 -tab settings -page diagnostics -accounts YES -demo YES -pretend YES
 shot dark-downloads-spent 6 -tab sync -accounts YES -connected YES -pretend slow -page downloads -lossless spent
 shot dark-signin-spotify 12 -tab settings -page accounts -signin spotify
 shot dark-signin-youtube 12 -tab settings -page accounts -signin youtubeMusic
@@ -70,6 +73,8 @@ shot light-player 5 -tab library -demo YES -sheet player
 shot light-settings 5 -tab settings -demo YES
 shot light-accounts 5 -tab settings -page accounts -demo YES -accounts YES
 shot light-audio 5 -tab settings -page audio -lossless YES
+shot light-about 5 -tab settings -page about
+shot light-diagnostics 7 -tab settings -page diagnostics -accounts YES
 shot light-search-results 6 -tab search -search 'marlow vane'
 shot light-search-album 7 -tab search -search 'marlow vane' -album YES
 shot light-sync-expired 5 -tab sync -accounts YES

@@ -1,6 +1,8 @@
 """Copies Stash's tab icons, wordmark and app icon out of the Android app into App/Resources/Assets.xcassets.
 
     python scripts/import_android_art.py <path to the Android repo>      (needs Pillow)
+
+The tab icons are Iconsax, "Broken" style, from iconsax-react 0.0.8 (MIT): App/Resources/Notices.txt carries its licence.
 """
 import json, pathlib, re, shutil, sys
 import xml.etree.ElementTree as ET
