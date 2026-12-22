@@ -148,14 +148,22 @@ public actor YouTubeSound {
 
     static let web = App(name: "WEB_REMIX", version: "", number: "67",
                                  agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+    /// The apps asked where a song's sound is, by what each gave on 2026-12-22, signed out: the first whole files (AAC, the kind iOS plays) to
+    /// every visitor and for every video tried, the second to most visitors and no videos "made for kids" (both ask as yt-dlp does); the
+    /// third asks most label music's listeners whether they are a bot, the fourth's files stop after a megabyte. YouTube changes this one
+    /// app at a time, and each of the last two was once the one that served.
     private static let apps = [
+        App(name: "IOS_PRODUCER", version: "0.147.945", number: "92",
+            agent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            device: ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"]),
+        App(name: "VISIONOS", version: "1.02", number: "101",
+            agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            device: ["deviceMake": "Apple", "deviceModel": "RealityDevice17,1", "osName": "visionOS", "osVersion": "26.5.23O471"]),
         App(name: "ANDROID_VR", version: "1.60.19", number: "28",
             agent: "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220705.001.B1) gzip",
             device: ["deviceMake": "Oculus", "deviceModel": "Quest 3", "osName": "Android", "osVersion": "12L", "androidSdkVersion": "32"]),
         App(name: "IOS", version: "21.02.3", number: "5", agent: "com.google.ios.youtube/21.02.3 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
             device: ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"]),
-        App(name: "IOS", version: "19.22.3", number: "5", agent: "com.google.ios.youtube/19.22.3 (iPad7,6; U; CPU iPadOS 17_7_10 like Mac OS X; en-US)",
-            device: ["deviceMake": "Apple", "deviceModel": "iPad7,6", "osName": "iPadOS", "osVersion": "17.7.10.21H450"]),
     ]
 
     func ask(_ app: App, _ action: String, _ fields: [String: Any]) async throws -> JSON {
