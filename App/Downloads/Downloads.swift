@@ -62,7 +62,7 @@ final class Downloads {
         self.defaults = defaults
         self.settings = settings ?? DownloadSettings(source: nil, defaults: defaults)
         queue = try? DownloadQueue(path: library.folder.appending(path: "library.db").path(percentEncoded: false))
-        let youtube = YouTubeSound(send: Self.send)
+        let youtube = YouTubeSound(send: Self.youTube)
         self.sound = sound ?? { try await youtube.file(of: youtube.video(of: $0)) }
         self.fetch = fetch ?? { try await Fetcher.shared.fetch($0, progress: $1) }
         if defaults.bool(forKey: "downloadsPaused") { hold = .paused }
@@ -75,7 +75,10 @@ final class Downloads {
         }
     }
 
-    static let send: Send = {
+    /// To YouTube and to Stash's Tidal, each answer noted in the log. What Tidal's addresses hold stays out of it.
+    static let youTube = Journal.shared.noting("YouTube", send), tidal = Journal.shared.noting("Tidal", unnamed: true, send)
+
+    private static let send: Send = {
         let c = URLSessionConfiguration.ephemeral
         c.httpCookieStorage = nil
         c.urlCache = nil
@@ -121,12 +124,14 @@ final class Downloads {
             await queue?.lookAgain()
             await load()
             if waitingCount > 0 { hold = blocked }
+            Self.note("\(waitingCount) waiting, \(failedCount) failed\(hold.map { ", held: \($0)" } ?? "")")
             if hold == nil, waitingCount > 0 {
                 await withTaskGroup(of: Void.self) { group in
                     for _ in 0..<3 { group.addTask { await self.work() } }
                 }
             }
             await load()
+            if doneNow > 0 || waitingCount > 0 { Self.note("\(doneNow) came in, \(waitingCount) waiting\(hold.map { ", held: \($0)" } ?? "")") }
             onArrival()
             run = nil
             giveBack()
@@ -278,6 +283,7 @@ final class Downloads {
                 try Task.checkCancellation()
                 if let added = try await queue.finish(id, with: track) {
                     library.arrived(added)
+                    Self.note("song \(id) came in, \(added.format)")
                     doneNow += 1
                     onArrival()
                 } else { files.deleteMusic(track.fileName) }
@@ -299,6 +305,7 @@ final class Downloads {
                 set(id, .saving)
                 return try await files.keep(came, as: song, cover: await cover.value, listed: listed)
             } catch let error where choice.youtubeFallback && Self.leavesYouTube(error) {
+                Self.note("song \(id) not from Tidal (\(Journal.words(error))): YouTube instead")
                 set(id, .matching)
             }
         }
@@ -370,6 +377,8 @@ final class Downloads {
         }
     }
 
+    nonisolated private static func note(_ what: String) { Journal.shared.note("downloads", what) }
+
     private static func isFull(_ error: any Error) -> Bool {
         let cocoa = error as NSError
         return (error as? CocoaError)?.code == .fileWriteOutOfSpace || (cocoa.domain == NSPOSIXErrorDomain && cocoa.code == Int(ENOSPC))
@@ -407,6 +416,7 @@ final class Downloads {
             }
         }
         if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return await queue.release(id) }
+        Self.note("song \(id) didn't come in: \(Journal.words(error))")
         let isFull = Self.isFull(error)
         switch error {
         case SoundProblem.noMatch: await fail("Not found on YouTube Music")

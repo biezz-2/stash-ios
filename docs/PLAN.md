@@ -13,8 +13,10 @@ The Android app, rebuilt in Swift: the same screens, names and look. Each screen
    the lock screen, background audio. Useful alone, and it proves the audio engine before anything depends on it.
 3. **Connect (built).** Spotify and YouTube Music sign-in, logins in the Keychain. *Still to prove: a real sign-in, which needs a real account.*
 4. **Sync (in progress).** Playlists, mixes and liked songs; the Sync tab. *Left: stacking mixes, undo.*
-5. **Download (in progress).** Matching, YouTube's AAC, tagging, the queue and its page. *Left: the lossless sources.*
+5. **Download (built).** Matching, Stash's Tidal (FLAC or AAC), YouTube's AAC, tagging, the queue and its page.
 6. **Search and Home (built).** Search: YouTube Music's songs, artists and albums, each to download. Home: the playlists kept on the phone, Liked Songs, and the services' mixes on Android's rails. *Left: listening to a result before it is downloaded; Home's discovery sections (Daily Discover, Stash mixes, new releases), which need streaming and the recommendations engine.*
+7. **About & Help (built).** The version and the licences; a log of what Stash did, a report the listener reads before sharing it, and crash reports from iOS. The log
+   never holds names, passwords or the addresses of Stash's own servers. *Left: a first beta people can install.*
 
 ## Known differences from Android
 

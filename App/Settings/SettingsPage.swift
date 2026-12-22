@@ -8,6 +8,7 @@ struct SettingsPage: View {
     @Environment(\.palette) private var palette
     @State private var accountsOpen = UserDefaults.standard.string(forKey: "page") == "accounts"
     @State private var audioOpen = UserDefaults.standard.string(forKey: "page") == "audio"
+    @State private var aboutOpen = ["about", "diagnostics"].contains(UserDefaults.standard.string(forKey: "page"))
 
     var body: some View {
         ScrollView {
@@ -15,12 +16,14 @@ struct SettingsPage: View {
                 // Only where there is something to choose: a build without Stash's Tidal downloads from YouTube alone.
                 if downloads.source != nil { row("waveform", "Audio & Quality", downloads.summary) { audioOpen = true } }
                 row("person.fill", "Accounts & Sync", summary) { accountsOpen = true }
+                row("info.circle.fill", "About & Help", "v\(Diagnostics.version)") { aboutOpen = true }
             }
             .padding(16)
         }
         .clearsChrome()
         .navigationDestination(isPresented: $accountsOpen) { AccountsPage() }
         .navigationDestination(isPresented: $audioOpen) { AudioQualityPage() }
+        .navigationDestination(isPresented: $aboutOpen) { AboutPage() }
     }
 
     private func row(_ icon: String, _ title: String, _ summary: String, _ open: @escaping () -> Void) -> some View {
@@ -45,6 +48,22 @@ struct SettingsPage: View {
     private var summary: String {
         let names = Service.allCases.filter { ![.signedOut, .connecting].contains(accounts.state($0)) }.map(\.name)
         return names.isEmpty ? "Not connected" : names.joined(separator: ", ")
+    }
+}
+
+/// The top of a page that opens from another: the way back, and its name.
+struct PageHeader: View {
+    let title: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        HStack(spacing: 0) {
+            IconButton("chevron.left", "Back", size: 19) { dismiss() }
+            Text(title).stashFont(.title).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 8)
     }
 }
 

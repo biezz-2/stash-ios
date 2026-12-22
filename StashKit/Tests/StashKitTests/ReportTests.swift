@@ -59,6 +59,47 @@ final class ReportTests: XCTestCase {
         XCTAssertTrue(journal.text().hasSuffix("URLError -1001\n"), journal.text())
     }
 
+    func testAnAddressThatOpensSomethingIsNotWritten() async throws {
+        let journal = Journal()
+        journal.open(in: folder)
+        let send = journal.noting("Tidal", unnamed: true) { r in (Data("{}".utf8), HTTPURLResponse(url: r.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!) }
+        for address in ["https://tidal.example.com/v1/k3y-that-opens-it_0/search?q=glass", "https://files.example.com/s1gned/part/manifest.mpd?token=t"] {
+            _ = try await send(URLRequest(url: URL(string: address)!))
+        }
+        let text = journal.text()
+        XCTAssertTrue(text.contains("Tidal: GET search 200, 2 bytes, "), text)
+        XCTAssertTrue(text.contains("Tidal: GET manifest.mpd 200, "), text)
+        for secret in ["example.com", "k3y", "glass", "s1gned", "token"] { XCTAssertFalse(text.contains(secret), text) }
+    }
+
+    func testAnErrorOfTheSystemsDoesNotBringTheAddress() {
+        let system = NSError(domain: "NSPOSIXErrorDomain", code: 54, userInfo: ["NSErrorFailingURLStringKey": "https://tidal.example.com/v1/k3y/search"])
+        XCTAssertEqual(Journal.words(system), "NSPOSIXErrorDomain 54")
+        XCTAssertEqual(Journal.words(URLError(.timedOut, userInfo: ["NSErrorFailingURLStringKey": "https://tidal.example.com/v1/k3y"])), "URLError -1001")
+        XCTAssertEqual(Journal.words(ServiceProblem.refused(429)), "refused(429)")
+    }
+
+    func testACrashReadsCallByCall() throws {
+        let stacks = Data(#"""
+        {"callStackPerThread":true,"callStacks":[
+          {"threadAttributed":false,"callStackRootFrames":[{"binaryName":"libsystem_kernel.dylib","binaryUUID":"00000000-0000-0000-0000-000000000001","offsetIntoBinaryTextSegment":4,"address":1}]},
+          {"threadAttributed":true,"callStackRootFrames":[{"binaryName":"libswiftCore.dylib","binaryUUID":"00000000-0000-0000-0000-000000000002","offsetIntoBinaryTextSegment":1200,"address":7,
+            "subFrames":[{"binaryName":"Stash","binaryUUID":"70B89F27-1634-3580-A695-57CDB41D7743","offsetIntoBinaryTextSegment":183288,"address":74565,
+              "subFrames":[{"binaryName":"Stash","binaryUUID":"70B89F27-1634-3580-A695-57CDB41D7743","offsetIntoBinaryTextSegment":99,"address":74000}]}]}]}]}
+        """#.utf8)
+        XCTAssertEqual(Crash.calls(stacks), """
+        libswiftCore.dylib +1200
+        Stash +183288
+        Stash +99
+        Builds:
+        libswiftCore.dylib 00000000-0000-0000-0000-000000000002
+        Stash 70B89F27-1634-3580-A695-57CDB41D7743
+        """)
+        XCTAssertEqual(Crash.calls(stacks, limit: 1)?.hasPrefix("libswiftCore.dylib +1200\nBuilds:"), true)
+        XCTAssertNil(Crash.calls(Data("{}".utf8)))
+        XCTAssertNil(Crash.calls(Data(#"{"callStacks":[]}"#.utf8)))
+    }
+
     func testNothingThatOpensAnAccountGetsThrough() {
         let cases = [
             ("Cookie: sp_dc=AQB-x_1; other=2", "sp_dc=[REDACTED]"),
@@ -68,6 +109,8 @@ final class ReportTests: XCTestCase {
             ("authorization: SAPISIDHASH 170_abc", "Authorization: [REDACTED]"),
             (#"{"accessToken":"BQDx.y","clientId":"1"}"#, #"{"accessToken=[REDACTED],"clientId":"1"}"#),
             ("write to a.b+c@example.co.uk now", "write to [REDACTED_EMAIL] now"),
+            ("https://tidal.example.com/v1/aB3dEfGh1jKlMn0pQr/search", "https://tidal.example.com/v1/[REDACTED]/search"),
+            ("GET music.youtube.com/youtubei/v1/browse 200", "GET music.youtube.com/youtubei/v1/browse 200"),
             ("NSErrorFailingURLKey=https://lgf.audio.example.com/x/0.mp4?token=1~2&sig=3, code", "NSErrorFailingURLKey=https://lgf.audio.example.com/x/0.mp4?[REDACTED] code"),
         ]
         for (given, wanted) in cases {

@@ -2,7 +2,7 @@ import Foundation
 
 /// The report a listener can share when something is wrong (Android's DiagnosticsBundleBuilder): parts with a title each, in plain text.
 public struct Report {
-    public struct Part { public let title, body: String; public init(_ title: String, _ body: String) { self.title = title; self.body = body } }
+    public struct Part: Sendable { public let title, body: String; public init(_ title: String, _ body: String) { self.title = title; self.body = body } }
 
     /// The parts as one text, without anything that opens an account.
     public static func text(_ parts: [Part]) -> String {
@@ -19,6 +19,8 @@ public struct Report {
     private static let secrets: [(NSRegularExpression, String)] = [
         // What a service signs an address with is in its query.
         (#"(?i)\b(https?://[^\s"'<>?]+)\?[^\s"'<>]+"#, "$1?[REDACTED]"),
+        // The key in the path of Stash's own servers.
+        (#"(/v1/)[\w\-]{16,}"#, "$1[REDACTED]"),
         (#"(?i)\b(sp_dc|sp_key|SAPISID|APISID|HSID|SSID|SIDCC|SID|__Secure-[\w-]+|LOGIN_INFO)=[^;\s"']+"#, "$1=[REDACTED]"),
         // Any other cookie line. One that was cleaned just above keeps its names.
         (#"(?i)\b(set-cookie|cookie):(?![^\n]*\[REDACTED])[^\n]*"#, "$1: [REDACTED]"),

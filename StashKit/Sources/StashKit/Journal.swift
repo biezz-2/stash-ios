@@ -73,16 +73,17 @@ public final class Journal: @unchecked Sendable {
     }
 
     /// [send], with a line for each answer: which page of which service, and how it went. Never what was sent or what came back.
-    public func noting(_ part: String, _ send: @escaping Send) -> Send {
+    /// [unnamed]: where the address itself opens something, as Stash's own servers' does. Only the last word of it is written then.
+    public func noting(_ part: String, unnamed: Bool = false, _ send: @escaping Send) -> Send {
         { [self] request in
-            let started = now()
+            let started = now(), page = Self.page(request, unnamed: unnamed)
             func took() -> String { "\(Int(now().timeIntervalSince(started) * 1000)) ms" }
             do {
                 let (data, response) = try await send(request)
-                note(part, "\(Self.page(request)) \(response.statusCode), \(data.count) bytes, \(took())")
+                note(part, "\(page) \(response.statusCode), \(data.count) bytes, \(took())")
                 return (data, response)
             } catch {
-                note(part, "\(Self.page(request)) failed after \(took()): \(Self.words(error))")
+                note(part, "\(page) failed after \(took()): \(Self.words(error))")
                 throw error
             }
         }
@@ -90,15 +91,17 @@ public final class Journal: @unchecked Sendable {
 
     /// "GET api.example.com/v1/search": an address without what is asked of it, where secrets can be. Spotify asks everything of one page,
     /// under a name.
-    static func page(_ request: URLRequest) -> String {
+    static func page(_ request: URLRequest, unnamed: Bool = false) -> String {
         guard let url = request.url, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return "?" }
+        if unnamed { return "\(request.httpMethod ?? "GET") \(url.lastPathComponent)" }
         let name = parts.queryItems?.first { $0.name == "operationName" }?.value.map { " (\($0))" } ?? ""
         return "\(request.httpMethod ?? "GET") \(parts.host ?? "")\(parts.path)\(name)"
     }
 
-    /// An error in few words. The system's own description of a network error carries the whole address.
+    /// An error in few words. The system's own words for one can carry the whole address that was asked.
     public static func words(_ error: any Error) -> String {
         if let error = error as? URLError { return "URLError \(error.code.rawValue)" }
+        if type(of: error) is NSError.Type { return "\((error as NSError).domain) \((error as NSError).code)" }
         return "\(error)"
     }
 }

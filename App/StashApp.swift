@@ -1,4 +1,5 @@
 import AVFoundation
+import MetricKit
 import StashKit
 import SwiftUI
 
@@ -16,6 +17,10 @@ struct StashApp: App {
     init() {
         let library = Library()
         _library = State(initialValue: library)
+        Journal.shared.open(in: library.folder.appending(path: "log"))
+        let ended = Crashes.shared.isOnScreen ? "; the last time it ended while it was on the screen" : ""
+        Journal.shared.note("app", "started: \(Diagnostics.version) (\(Diagnostics.build)), \(Diagnostics.model), iOS \(ProcessInfo.processInfo.operatingSystemVersionString)\(ended)")
+        MXMetricManager.shared.add(Crashes.shared)
         _player = State(initialValue: Player(library: library))
         #if DEBUG
         let accounts = DebugLaunch.accounts() ?? Accounts(), client = DebugLaunch.client()
@@ -26,17 +31,17 @@ struct StashApp: App {
         let sync = SyncModel(folder: library.folder, accounts: accounts, client: client)
         _sync = State(initialValue: sync)
         #if DEBUG
-        let downloadSettings = DownloadSettings(source: DebugLaunch.lossless() ?? Lossless.built(send: Downloads.send))
+        let downloadSettings = DownloadSettings(source: DebugLaunch.lossless() ?? Lossless.built(send: Downloads.tidal))
         let downloads = DebugLaunch.downloads(library, downloadSettings) ?? Downloads(library: library, settings: downloadSettings)
         #else
-        let downloadSettings = DownloadSettings(source: Lossless.built(send: Downloads.send))
+        let downloadSettings = DownloadSettings(source: Lossless.built(send: Downloads.tidal))
         let downloads = Downloads(library: library, settings: downloadSettings)
         #endif
         _downloadSettings = State(initialValue: downloadSettings)
         #if DEBUG
-        _search = State(initialValue: Search(catalog: DebugLaunch.catalog() ?? .youTube(send: Downloads.send)))
+        _search = State(initialValue: Search(catalog: DebugLaunch.catalog() ?? .youTube(send: Downloads.youTube)))
         #else
-        _search = State(initialValue: Search(catalog: .youTube(send: Downloads.send)))
+        _search = State(initialValue: Search(catalog: .youTube(send: Downloads.youTube)))
         #endif
         _downloads = State(initialValue: downloads)
         sync.onChange = { downloads.start() }
@@ -57,6 +62,8 @@ struct StashApp: App {
                 .environment(downloadSettings)
                 .environment(search)
                 .onChange(of: scene, initial: true) { _, now in
+                    Crashes.shared.isOnScreen = now == .active
+                    if now != .inactive { Journal.shared.note("app", now == .active ? "on the screen" : "in the background") }
                     switch now {
                     case .active:
                         downloads.start()

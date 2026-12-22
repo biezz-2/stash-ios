@@ -97,6 +97,7 @@ final class SyncModel {
         progress = 0
         pickedMeanwhile = false
         let started = Date()
+        Journal.shared.note("sync", onlyPicked ? "reads the songs of what was picked" : "started")
         task = Task {
             // Half a minute or so to finish in when the app is left.
             let background = UIApplication.shared.beginBackgroundTask { [weak self] in self?.stop() }
@@ -123,6 +124,10 @@ final class SyncModel {
                 }
                 if reports.contains(where: { $0.1.problem == .signedOut }) { await accounts.check() }
             }
+            for (service, r) in reports {
+                Journal.shared.note("sync", "\(service.name): \(r.playlists) playlists, \(r.newSongs) new songs, \(r.troubled.count) not read whole\(r.problem.map { ", \($0)" } ?? "")\(r.isOffline ? ", offline" : "")")
+            }
+            Journal.shared.note("sync", failure ?? (stopped ? "stopped" : "over"))
             if !onlyPicked {
                 let reached = reports.contains { $0.1.problem == nil && !$0.1.isOffline }
                 let outcome: SyncRun.Outcome = failure != nil ? .failed : stopped ? .stopped : !reached ? .failed : trouble == nil ? .done : .partly

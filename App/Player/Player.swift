@@ -184,6 +184,8 @@ final class Player {
                 return
             }
             library.message = "Couldn't play \(track.title)"
+            let isThere = FileManager.default.fileExists(atPath: library.fileURL(track).path(percentEncoded: false))
+            Self.note("song \(track.id) (\(track.format)) passed over: its file \(isThere ? "can't be read" : "is missing")")
             seconds = 0
             guard queue.advance(skipping: true) else { break }
         }
@@ -205,6 +207,7 @@ final class Player {
             isPlaying = false
             stopTicking()
             library.message = "Playback couldn't start. \(error.localizedDescription)"
+            Self.note("couldn't start: \(Journal.words(error))")
         }
         publish()
     }
@@ -268,6 +271,8 @@ final class Player {
         ticker = nil
     }
 
+    private static func note(_ what: String) { Journal.shared.note("player", what) }
+
     // MARK: Calls, headphones, the lock screen
 
     private func listen() {
@@ -279,6 +284,7 @@ final class Player {
         on(AVAudioSession.interruptionNotification, nil) { player, note in
             let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
             if type == .began {
+                Self.note("interrupted\(player.isPlaying ? " while playing" : "")")
                 player.resumeAfterInterruption = player.isPlaying
                 player.pause()
             } else if type == .ended {
@@ -291,12 +297,15 @@ final class Player {
             // Headphones pulled out: pause, never play on out loud.
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
             if reason == .oldDeviceUnavailable { player.pause() }
+            let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType.rawValue).joined(separator: ", ")
+            Self.note("sound goes to \(outputs.isEmpty ? "nothing" : outputs) (reason \(reason?.rawValue ?? 0))")
         }
         on(.AVAudioEngineConfigurationChange, engine) { player, _ in
             // The output changed and the engine stopped itself: carry on from the same place.
             if !player.engine.isRunning, player.isPlaying { player.load(at: player.position, playing: true) }
         }
         on(AVAudioSession.mediaServicesWereResetNotification, nil) { player, _ in
+            Self.note("iOS started its audio again")
             if player.current != nil { player.load(at: player.position, playing: player.isPlaying) }
         }
     }
