@@ -1,4 +1,4 @@
-# StashKit's tests run on Linux (cheap); the app is built on a Mac, which costs ten times the minutes in a private repo.
+# StashKit's tests run on Linux; the app is built and tried on a Mac.
 name: CI
 
 on:

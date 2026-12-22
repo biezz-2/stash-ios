@@ -21,6 +21,8 @@ The Android app, rebuilt in Swift: the same screens, names and look. Each screen
 ## Getting a beta out
 
 1. Merge into `main`. Its build leaves `Stash-unsigned.ipa`, numbered by the run, and the symbols that read its crash reports.
+   Take it from that build only, never "the newest file of that name": builds of other people's pull requests land in the same list.
+   `gh run list -w CI -b main -e push -s success -L 1` names the run.
 2. Put the .ipa where anybody can fetch it, and list it for AltStore and SideStore:
    `python3 scripts/altstore_source.py Stash-unsigned.ipa <its address> <what is new, a text file> source.json`. The version, the build
    number and every permission are read from the app, because AltStore refuses one that says anything else than its source.

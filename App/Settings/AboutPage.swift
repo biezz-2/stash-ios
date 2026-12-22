@@ -22,7 +22,7 @@ struct AboutPage: View {
                         line
                         Link(destination: URL(string: "https://github.com/rawnaldclark/Stash")!) { row("Star Stash on GitHub", "github.com/rawnaldclark/Stash") }
                         line
-                        Button { noticesOpen = true } label: { row("Open-source notices", "The Inter and Space Grotesk fonts (SIL Open Font License)") }
+                        Button { noticesOpen = true } label: { row("Open-source notices", "The Inter and Space Grotesk fonts, and the Iconsax icons") }
                     }
                     .glassCard()
                     label("Help")
