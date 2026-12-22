@@ -1,6 +1,7 @@
 *.xcodeproj
 App/Info.plist
 .build/
+__pycache__/
 build/
 DerivedData/
 .DS_Store

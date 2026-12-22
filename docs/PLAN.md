@@ -18,6 +18,15 @@ The Android app, rebuilt in Swift: the same screens, names and look. Each screen
 7. **About & Help (built).** The version and the licences; a log of what Stash did, a report the listener reads before sharing it, and crash reports from iOS. The log
    never holds names, passwords or the addresses of Stash's own servers. *Left: a first beta people can install.*
 
+## Getting a beta out
+
+1. Merge into `main`. Its build leaves `Stash-unsigned.ipa`, numbered by the run, and the symbols that read its crash reports.
+2. Put the .ipa where anybody can fetch it, and list it for AltStore and SideStore:
+   `python3 scripts/altstore_source.py Stash-unsigned.ipa <its address> <what is new, a text file> source.json`. The version, the build
+   number and every permission are read from the app, because AltStore refuses one that says anything else than its source.
+3. People add the source's address in AltStore or SideStore and install Stash from it. The tool signs it with their own Apple ID, again every
+   week, and offers the next version by itself.
+
 ## Known differences from Android
 
 - **No yt-dlp.** Android runs it through Python; iOS doesn't allow running another program. YouTube audio needs a Swift path.
