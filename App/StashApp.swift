@@ -137,6 +137,7 @@ enum DebugLaunch {
         let songs = titles.enumerated().map { song($0 + 1, $1) }
         return Catalog(search: { words in
             if words.lowercased().contains("nothing") { return Found() }
+            if words.lowercased().contains("offline") { throw URLError(.notConnectedToInternet) }
             return Found(top: .artist(artist), songs: songs, artists: [FoundArtist(id: "UCpretend2", name: "Ines Okoro", picture: PretendService.art(44)),
                                                                    FoundArtist(id: "UCpretend3", name: "The Lanterns", picture: nil)], albums: albums)
         }, album: { id in

@@ -32,11 +32,15 @@ struct SearchPage: View {
             case .loading: ProgressView().controlSize(.large).frame(maxWidth: .infinity, maxHeight: .infinity).clearsChrome().accessibilityLabel("Searching")
             case .empty: say("magnifyingglass", "No results found", "Try a different search term")
             case .failed(let why):
-                VStack(spacing: 16) {
-                    say("wifi.exclamationmark", "Search failed", why).frame(maxHeight: 220)
-                    Button("Retry") { search.submit() }.stashFont(.bodyStrong).foregroundStyle(album.ink)
-                    Spacer()
+                // At the top, not in the middle: the search runs while the keyboard is up.
+                VStack(spacing: 8) {
+                    words("wifi.exclamationmark", "Search failed", why)
+                    Button { search.submit() } label: { Text("Retry").frame(minWidth: 88, minHeight: 44).contentShape(Rectangle()) }
+                        .stashFont(.bodyStrong).foregroundStyle(album.ink)
+                    Spacer(minLength: 0)
                 }
+                .padding(32)
+                .frame(maxWidth: .infinity)
                 .clearsChrome()
             case .results(let found): results(found)
             }
@@ -92,14 +96,17 @@ struct SearchPage: View {
     private var prompt: some View { say("magnifyingglass", "Search YouTube Music", "Find any song or artist and download it to your library") }
 
     private func say(_ icon: String, _ title: String, _ detail: String) -> some View {
+        words(icon, title, detail).padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).clearsChrome()
+    }
+
+    /// The text takes the lines it needs: it is never cut off.
+    private func words(_ icon: String, _ title: String, _ detail: String) -> some View {
         VStack(spacing: 6) {
             Image(systemName: icon).font(.system(size: 44)).foregroundStyle(Color(palette.textTertiary)).padding(.bottom, 10).accessibilityHidden(true)
             Text(title).stashFont(.titleSmall)
             Text(detail).stashFont(.body).foregroundStyle(Color(palette.textSecondary)).multilineTextAlignment(.center)
         }
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clearsChrome()
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var recents: some View {

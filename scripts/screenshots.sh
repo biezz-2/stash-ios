@@ -55,6 +55,7 @@ shot dark-search-picked 8 -tab search -search 'marlow vane' -pick YES -pretend Y
 shot dark-search-album 7 -tab search -search 'marlow vane' -album YES
 shot dark-search-artist 7 -tab search -search 'marlow vane' -artist YES
 shot dark-search-nothing 5 -tab search -search 'nothing here'
+shot dark-search-offline 6 -tab search -search offline -demo YES
 shot dark-accounts 5 -tab settings -page accounts
 shot dark-settings-lossless 5 -tab settings -lossless YES
 shot dark-audio 5 -tab settings -page audio -lossless YES
