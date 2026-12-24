@@ -115,6 +115,41 @@ final class YouTubeLibraryTests: XCTestCase {
         XCTAssertTrue(read.isComplete)
     }
 
+    /// YouTube doesn't always refuse a dead sign-in: it may answer as it answers a visitor, whose home page has mixes too.
+    func testADeadSignInAnsweredAsAVisitorChangesNothing() async throws {
+        let button = #"{"buttonRenderer":{"navigationEndpoint":{"signInEndpoint":{"hack":true}}}}"#
+        func answer(loggedIn: Int, _ contents: String) -> String {
+            #"{"responseContext":{"serviceTrackingParams":[{"service":"GFEEDBACK","params":[{"key":"logged_in","value":"\#(loggedIn)"}]}]},"# + contents.dropFirst()
+        }
+        func column(_ section: String) -> String {
+            #"{"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[\#(section)]}}}}]}}}"#
+        }
+        func home(_ cards: [String]) -> String { column(#"{"musicCarouselShelfRenderer":{"contents":[\#(cards.joined(separator: ","))]}}"#) }
+        let mine = ["FEmusic_liked_playlists": column(#"{"gridRenderer":{"items":[\#(Self.card("VLPL1", "Mine"))]}}"#),
+                    "FEmusic_home": home([Self.card("VLRDTMAK1", "Discover Mix"), Self.card("VLRDTMAK2", "My Mix 1")]),
+                    "VLRDTMAK1": Self.first([Self.song(1), button])].mapValues { answer(loggedIn: 1, $0) }
+        let visitors = ["FEmusic_liked_playlists": column(#"{"itemSectionRenderer":{"contents":[{"messageRenderer":{"button":\#(button)}}]}}"#),
+                        "FEmusic_home": home([Self.card("VLRDCLAK9", "Everybody's"), button]),
+                        "VLRDTMAK1": Self.first([Self.song(9), button]), "VLRDTMAK2": Self.first([Self.song(9), button])].mapValues { answer(loggedIn: 0, $0) }
+        let path = NSTemporaryDirectory() + "stash-\(UUID().uuidString).db", store = try LibraryStore(path: path), syncer = try Syncer(path: path)
+        func turnOn(_ ref: String) throws { try store.setOn(XCTUnwrap(store.playlists().first { $0.ref == ref }).id, true) }
+        let (alive, _) = youtube { what, _ in mine[what] }, (dead, _) = youtube { what, _ in visitors[what] }
+        _ = try await syncer.sync(alive, named: "y")
+        try turnOn("RDTMAK1")
+        var report = try await syncer.sync(alive, named: "y")
+        XCTAssertTrue(report.isClean && report.newSongs == 1, "a sign-in button alone makes nobody a visitor")
+
+        // Picked, but not read before the sign-in died.
+        try turnOn("RDTMAK2")
+        let before = try store.playlists()
+        report = try await syncer.sync(dead, named: "y")
+        XCTAssertEqual(report.problem, .signedOut)
+        report = try await syncer.readNew(dead, named: "y")
+        XCTAssertEqual(report.problem, .signedOut)
+        XCTAssertEqual(try store.playlists(), before)
+        XCTAssertEqual(try store.waitingCount(), 1, "a visitor's songs aren't downloaded")
+    }
+
     func testOnlyMixesAreTakenFromHome() async throws {
         func shelf(_ cards: [String]) -> String { "{\"musicCarouselShelfRenderer\":{\"contents\":[\(cards.joined(separator: ","))]}}" }
         let list = "\"contents\":[\(shelf([Self.card("VLRDCLAK1", "Chill"), Self.card("MPREb_1", "Album"), Self.card("VLPL9", "Somebody's")]))],\"continuations\":[{\"nextContinuationData\":{\"continuation\":\"h2\"}}]"

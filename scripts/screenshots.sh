@@ -27,8 +27,11 @@ shot() { # <name> <seconds to wait> <launch arguments...>
 xcrun simctl ui "$PHONE" appearance dark
 shot dark-home-empty 4 -tab home
 shot dark-library-empty 4 -tab library
+shot dark-playlists-empty 4 -tab library -chip playlists
 shot dark-sync-first 4 -tab sync
 shot dark-sync-ready 4 -tab sync -accounts YES -connected YES -pretend waits
+shot dark-home-connected 4 -tab home -accounts YES -connected YES -pretend waits
+shot dark-library-connected 4 -tab library -accounts YES -connected YES -pretend waits
 shot dark-sync-running 8 -tab sync -accounts YES -connected YES -pretend slow
 shot dark-sync 8 -tab sync -accounts YES -connected YES -pretend YES
 shot dark-sync-choose 6 -tab sync -accounts YES -connected YES -pretend YES -choose spotify

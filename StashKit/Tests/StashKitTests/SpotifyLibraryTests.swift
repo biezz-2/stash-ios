@@ -64,6 +64,60 @@ final class SpotifyLibraryTests: XCTestCase {
         XCTAssertFalse(read.isComplete)
     }
 
+    private static func odd(_ wrapper: String, _ data: String) -> String { "{\"itemV2\":{\"__typename\":\"\(wrapper)\",\"data\":\(data)}}" }
+    private static func odd(_ wrapper: String, type: String) -> String { odd(wrapper, "{\"__typename\":\"\(type)\"}") }
+
+    func testWhatSpotifyNoLongerHasDoesntMakeAPlaylistIncomplete() async throws {
+        let gone = [Self.odd("TrackResponseWrapper", type: "NotFound"), Self.odd("LocalTrackResponseWrapper", type: "LocalTrack"),
+                    Self.odd("EpisodeOrChapterResponseWrapper", type: "Chapter"), Self.odd("PodcastOrAudiobookResponseWrapper", type: "Audiobook")]
+        var (client, _) = spotify { _, _ in Self.playlist([Self.item(1)] + gone + [Self.item(2)], total: 6) }
+        var read = try await client.tracks(of: "p")
+        XCTAssertEqual(read.items.map(\.id), ["t1", "t2"])
+        XCTAssertTrue(read.isComplete)
+        XCTAssertEqual(read.revision, "r1")
+        (client, _) = spotify { _, _ in Self.playlist(gone, total: 4) }
+        read = try await client.tracks(of: "p")
+        XCTAssertTrue(read.items.isEmpty && read.isComplete, "nothing left that Stash could keep")
+        // Too few of them is still too few.
+        (client, _) = spotify { _, _ in Self.playlist([Self.item(1)] + gone, total: 6) }
+        read = try await client.tracks(of: "p")
+        XCTAssertFalse(read.isComplete)
+    }
+
+    func testWhatMayBeASongNextTimeIsReadAgainAndEmptiesNothing() async throws {
+        let blanks = [Self.odd("TrackResponseWrapper", type: "GenericError"), Self.odd("TrackResponseWrapper", type: "RestrictedContent"),
+                      Self.odd("TrackResponseWrapper", "null"), "{\"itemV2\":null}", "{\"itemV2\":{}}", "null",
+                      "{\"itemV2\":{\"__typename\":\"UnknownType\",\"uri\":\"spotify:clip:x\"}}"]
+        for blank in blanks {
+            // On the second page, as the revision comes with the first.
+            let items = (0..<100).map { Self.item($0) } + [blank]
+            let (client, _) = spotify { _, v in Self.playlist(Self.page(items, v), total: 101) }
+            let read = try await client.tracks(of: "p")
+            XCTAssertEqual(read.items.count, 100)
+            XCTAssertTrue(read.isComplete, blank)
+            XCTAssertNil(read.revision, "with it, the next sync would skip the playlist")
+            let (none, _) = spotify { _, _ in Self.playlist([blank], total: 1) }
+            do { _ = try await none.tracks(of: "p"); XCTFail(blank) } catch {}
+        }
+        // Holes that come with an error: part of the page failed.
+        let failed = Self.playlist([Self.item(1), "{\"itemV2\":null}"], total: 2).dropLast() + ",\"errors\":[{\"message\":\"x\"}]}"
+        let (client, _) = spotify { _, _ in String(failed) }
+        let read = try await client.tracks(of: "p")
+        XCTAssertFalse(read.isComplete)
+    }
+
+    func testALikedSongSpotifyNoLongerHasIsLeftOut() async throws {
+        @Sendable func liked(_ items: [String]) -> String { "{\"data\":{\"me\":{\"library\":{\"tracks\":{\"totalCount\":\(items.count),\"items\":[\(items.joined(separator: ","))]}}}}}" }
+        @Sendable func gone(_ type: String) -> String { "{\"track\":{\"_uri\":\"spotify:track:gone\",\"data\":{\"__typename\":\"\(type)\"}}}" }
+        var (client, _) = spotify { _, _ in liked([Self.item(1), gone("NotFound"), gone("GenericError")]) }
+        var read = try await client.likedSongs()
+        XCTAssertEqual(read.items.map(\.id), ["t1"])
+        XCTAssertTrue(read.isComplete)
+        (client, _) = spotify { _, _ in liked([gone("GenericError")]) }
+        read = try await client.likedSongs()
+        XCTAssertTrue(read.items.isEmpty && !read.isComplete)
+    }
+
     func testEmptyIsOnlyBelievedWhenSpotifyCountsNothing() async throws {
         let (empty, _) = spotify { _, _ in Self.playlist([], total: 0) }
         let read = try await empty.tracks(of: "p")

@@ -7,11 +7,11 @@ import SwiftUI
 /// up for it (`SyncModel.catchUp`).
 @MainActor
 enum AutoSync {
-    private static let id = "app.stashfm.ios.sync"
+    static let id = name(in: Bundle.main.infoDictionary ?? [:])
 
     /// Must happen before the app has finished launching.
     static func register(_ sync: SyncModel, _ downloads: Downloads) {
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
+        let isPermitted = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
             MainActor.assumeIsolated {
                 Journal.shared.note("sync", "iOS woke Stash for it")
                 let work = Task {
@@ -26,14 +26,19 @@ enum AutoSync {
                 task.expirationHandler = {
                     Task { @MainActor in
                         Journal.shared.note("sync", "iOS took its time back")
-                        sync.stop()
+                        sync.cutOff()
                         downloads.suspend()
                         work.cancel()
                     }
                 }
             }
         }
+        if !isPermitted { Journal.shared.note("sync", "iOS won't wake Stash for it: \(id) isn't permitted") }
     }
+
+    /// The task's name as this copy of Stash permits it. AltStore and SideStore put their own app id in it when they install Stash, and iOS
+    /// refuses any other.
+    static func name(in info: [String: Any]) -> String { (info["BGTaskSchedulerPermittedIdentifiers"] as? [String])?.first ?? "app.stashfm.ios.sync" }
 
     static func plan(_ schedule: SyncSchedule) {
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
@@ -42,7 +47,9 @@ enum AutoSync {
         request.earliestBeginDate = next
         request.requiresNetworkConnectivity = true
         // Fails in the simulator and when the owner has turned background refresh off: opening the app still catches up.
-        try? BGTaskScheduler.shared.submit(request)
+        do { try BGTaskScheduler.shared.submit(request) } catch {
+            Journal.shared.note("sync", "iOS won't wake Stash for it: \((error as NSError).domain) \((error as NSError).code)")
+        }
     }
 
     /// Whether the phone is on a network that doesn't cost by the megabyte.

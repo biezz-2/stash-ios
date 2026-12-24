@@ -10,7 +10,7 @@ private actor FakeService: MusicService {
     var mixed = Remote<RemotePlaylist>([], isComplete: true)
     var liked = Remote<RemoteTrack>([], isComplete: true)
     var songs: [String: Remote<RemoteTrack>] = [:]
-    var failure: (any Error)?
+    var failure: (any Error)?, mixFailure: (any Error)?
     private(set) var read: [String] = []
 
     init(_ lists: [RemotePlaylist]) { self.lists = Remote(lists, isComplete: true) }
@@ -19,7 +19,7 @@ private actor FakeService: MusicService {
 
     func profile() -> AccountProfile { AccountProfile(id: "a", name: "A") }
     func playlists() throws -> Remote<RemotePlaylist> { if let failure { throw failure }; return lists }
-    func mixes() -> Remote<RemotePlaylist> { mixed }
+    func mixes() throws -> Remote<RemotePlaylist> { if let mixFailure { throw mixFailure }; return mixed }
     func likedSongs() -> Remote<RemoteTrack> { read.append("liked"); return liked }
     func tracks(of playlist: String) throws -> Remote<RemoteTrack> {
         read.append(playlist)
@@ -117,6 +117,55 @@ final class SyncTests: XCTestCase {
         _ = try await syncer.sync(service, named: "s")
         let p = try XCTUnwrap(store.playlists().first { $0.ref == "p" })
         XCTAssertTrue(p.isOn && p.artURL == "art" && p.count == 1)
+    }
+
+    func testAPickedMixStaysWhenTheServiceDoesntListIt() async throws {
+        let service = FakeService([])
+        let both = ["m", "n"].map { RemotePlaylist(id: $0, name: $0, isMix: true) }, songs = whole(["a"])
+        await service.set { $0.mixed = Remote(both, isComplete: true); $0.songs["m"] = songs }
+        _ = try await syncer.sync(service, named: "s")
+        try turnOn("m")
+        await service.set { $0.mixed = Remote([], isComplete: true) }
+        _ = try await syncer.sync(service, named: "s")
+        XCTAssertEqual(try store.playlists().map(\.ref), ["liked", "m"], "the one nobody picked goes")
+        XCTAssertEqual(try titles("m"), ["a"], "it is still kept up to date")
+        XCTAssertEqual(try store.waitingCount(), 1, "and downloaded")
+        // One that an earlier build let go comes back.
+        try store.db.run("UPDATE playlists SET is_gone = 1 WHERE ref = 'm'")
+        _ = try await syncer.sync(service, named: "s")
+        XCTAssertEqual(try store.playlists().map(\.ref), ["liked", "m"])
+        try store.setOn(XCTUnwrap(store.playlists().last).id, false)
+        _ = try await syncer.sync(service, named: "s")
+        XCTAssertEqual(try store.playlists().map(\.ref), ["liked"])
+    }
+
+    func testAListOfPlaylistsThatFailsDoesntStopTheRest() async throws {
+        let service = FakeService([RemotePlaylist(id: "p", name: "P")])
+        let songs = whole(["a"]), liked = whole(["l"])
+        await service.set { $0.failure = ServiceProblem.unreadable; $0.songs["p"] = songs; $0.liked = liked }
+        var report = try await syncer.sync(service, named: "s")
+        XCTAssertEqual(try store.playlists().map(\.ref), ["liked"], "a first sync still offers Liked Songs")
+        XCTAssertEqual(report.troubled, ["Playlists"])
+        XCTAssertNil(report.problem)
+        await service.set { $0.failure = nil }
+        _ = try await syncer.sync(service, named: "s")
+        for ref in ["p", "liked"] { try turnOn(ref) }
+        await service.set { $0.failure = ServiceProblem.refused(500) }
+        report = try await syncer.sync(service, named: "s")
+        XCTAssertEqual(try titles("p") + titles("liked"), ["a", "l"])
+        XCTAssertEqual(report.newSongs, 2)
+        XCTAssertEqual(report.troubled, ["Playlists"])
+        // No answer at all: that is the connection, and each request more would be waited for in vain.
+        await service.set { $0.failure = URLError(.timedOut) }
+        report = try await syncer.sync(service, named: "s")
+        XCTAssertTrue(report.isOffline && report.troubled.isEmpty)
+        // Neither list: that is the service, as before.
+        await service.clearRead()
+        await service.set { $0.failure = ServiceProblem.refused(500); $0.mixFailure = ServiceProblem.refused(503) }
+        report = try await syncer.sync(service, named: "s")
+        XCTAssertEqual(report.problem, .refused(500))
+        let read = await service.read
+        XCTAssertEqual(read, [])
     }
 
     func testLikedSongsKeepTheirOrderAndServicesDontMix() async throws {

@@ -125,13 +125,25 @@ extension YouTubeMusicClient {
     private func fetch(_ fields: [String: Any] = [:], next: String? = nil) async throws -> JSON {
         var waits = retryAfter
         while true {
-            do { return try await post("browse", fields, next: next) } catch {
+            do {
+                let answer = try await post("browse", fields, next: next)
+                if Self.isForAVisitor(answer) { throw ServiceProblem.signedOut }
+                return answer
+            } catch {
                 try giveUp(on: error)
                 if case .refused(400..<500)? = error as? ServiceProblem { throw error }
                 guard !waits.isEmpty else { throw error }
                 try await Task.sleep(nanoseconds: UInt64(waits.removeFirst() * 1e9))
             }
         }
+    }
+
+    /// YouTube doesn't always refuse a dead sign-in: it may answer as it answers a visitor, with mixes and songs for nobody in
+    /// particular. Those pages offer to sign in, and don't say that somebody is.
+    private static func isForAVisitor(_ answer: JSON) -> Bool {
+        let facts = (answer["responseContext"]?["serviceTrackingParams"]?.array ?? []).flatMap { $0["params"]?.array ?? [] }
+        if facts.contains(where: { $0["key"]?.text == "logged_in" && $0["value"]?.text == "1" }) { return false }
+        return !answer.all(["signInEndpoint"]).isEmpty
     }
 
     // MARK: Rows

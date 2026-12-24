@@ -22,6 +22,7 @@ struct LibraryPage: View {
     @Environment(Library.self) private var library
     @Environment(Player.self) private var player
     @Environment(SyncModel.self) private var sync
+    @Environment(Accounts.self) private var accounts
     @Environment(\.palette) private var palette
     @Environment(\.album) private var album
     @AppStorage("library.sort") private var sort = SongSort.recentlyAdded
@@ -207,7 +208,10 @@ struct LibraryPage: View {
     @ViewBuilder private var playlists: some View {
         let shown = sync.picked.filter { query.isEmpty || $0.name.localizedStandardContains(query) }
         if shown.isEmpty {
-            if query.isEmpty { nothing("No playlists yet", "Playlists you save from the Sync tab show up here.") } else { empty }
+            if query.isEmpty {
+                nothing("No playlists yet", accounts.connected.isEmpty ? "Connect Spotify or YouTube Music in the Sync tab, then choose the playlists to keep on this phone."
+                        : "Playlists you save from the Sync tab show up here.")
+            } else { empty }
         } else {
             List(shown) { playlist in Button { openedPlaylist = playlist } label: { PlaylistText(playlist: playlist) }.songRow() }.stashList()
         }
@@ -265,16 +269,18 @@ struct LibraryPage: View {
         if !query.isEmpty {
             nothing("No matches", "Nothing in your library matches “\(query)”.")
         } else {
+            let isConnected = !accounts.connected.isEmpty
             ScrollView {
                 VStack(spacing: 12) {
                     Text("No songs yet").stashFont(.title)
-                    Text("Connect Spotify or YouTube Music and your playlists' songs show up here. You can also find songs in Search, or import audio files from this phone.")
+                    Text(isConnected ? "Songs from the playlists you save in the Sync tab show up here. You can also find songs in Search, or import audio files from this phone."
+                         : "Connect Spotify or YouTube Music and your playlists' songs show up here. You can also find songs in Search, or import audio files from this phone.")
                         .stashFont(.body)
                         .foregroundStyle(Color(palette.textSecondary))
                         .multilineTextAlignment(.center)
                         .padding(.bottom, 8)
                     Button { openTab(.sync) } label: {
-                        Text("Connect a music service")
+                        Text(isConnected ? "Choose playlists" : "Connect a music service")
                             .stashFont(.bodyStrong)
                             .foregroundStyle(album.onAccent)
                             .padding(.horizontal, 24)

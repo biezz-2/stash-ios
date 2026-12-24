@@ -88,7 +88,7 @@ struct StashApp: App {
                     switch now {
                     case .active:
                         downloads.start()
-                        Task { await sync.catchUp() }
+                        Task { await sync.comeBack() }
                     // Asked again each time: iOS forgets a request once it has been used.
                     case .background: sync.plan()
                     default: break
