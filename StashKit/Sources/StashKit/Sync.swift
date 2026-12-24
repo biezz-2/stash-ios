@@ -58,7 +58,12 @@ public actor Syncer {
         do {
             // A list that can't be read costs neither the other one nor the songs of Liked Songs and what is picked already.
             var playlists = Remote<RemotePlaylist>([], isComplete: false), mixes = playlists, failure: (any Error)?
-            do { playlists = try await service.playlists() } catch { try Self.stop(on: error); failure = error }
+            do { playlists = try await service.playlists() } catch {
+                try Self.stop(on: error)
+                // No answer at all is the connection, not the list: anything more would only be waited for too.
+                if error is URLError { throw error }
+                failure = error
+            }
             do { mixes = try await service.mixes() } catch {
                 try Self.stop(on: error)
                 // Neither works: it's the service, and asking for each playlist would take long for nothing.

@@ -150,12 +150,15 @@ final class SyncTests: XCTestCase {
         await service.set { $0.failure = nil }
         _ = try await syncer.sync(service, named: "s")
         for ref in ["p", "liked"] { try turnOn(ref) }
-        await service.set { $0.failure = URLError(.timedOut) }
+        await service.set { $0.failure = ServiceProblem.refused(500) }
         report = try await syncer.sync(service, named: "s")
         XCTAssertEqual(try titles("p") + titles("liked"), ["a", "l"])
         XCTAssertEqual(report.newSongs, 2)
         XCTAssertEqual(report.troubled, ["Playlists"])
-        XCTAssertFalse(report.isOffline)
+        // No answer at all: that is the connection, and each request more would be waited for in vain.
+        await service.set { $0.failure = URLError(.timedOut) }
+        report = try await syncer.sync(service, named: "s")
+        XCTAssertTrue(report.isOffline && report.troubled.isEmpty)
         // Neither list: that is the service, as before.
         await service.clearRead()
         await service.set { $0.failure = ServiceProblem.refused(500); $0.mixFailure = ServiceProblem.refused(503) }
