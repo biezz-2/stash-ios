@@ -87,6 +87,8 @@ shot dark-album-metered 6 -tab search -search 'marlow vane' -album YES -metered 
 shot dark-sync-first-waiting 5 -tab sync -metered YES
 shot dark-downloads-metered 5 -tab sync -page downloads -metered YES
 shot dark-downloads-youtube 5 -tab sync -page downloads -youtube busy
+shot dark-album-tidal 7 -tab search -search 'marlow vane' -album YES -lossless busy
+shot dark-downloads-tidal 5 -tab sync -page downloads -lossless busy
 shot dark-home-liked 12 -tab home -accounts YES -connected YES -pretend YES -likes YES
 # Liked on Spotify only: they came first in the queue at this start.
 shot dark-liked-service 12 -tab library -chip liked -accounts YES -connected YES -pretend YES

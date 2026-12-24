@@ -111,15 +111,17 @@ enum DebugLaunch {
     }
 
     /// `-lossless YES`: a Stash Tidal that has no song, with some of today's allowance used. `-lossless spent`: with all of it used.
+    /// `-lossless busy`: one that is too busy.
     static func lossless() -> Lossless? {
         guard let how = UserDefaults.standard.string(forKey: "lossless") else { return nil }
         let isSpent = how == "spent"
         // At the next full hour, so the screenshots say a whole one.
         let resets = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 / 3600).rounded(.up) * 3600 + 3600)
-        return Lossless(find: { song in isSpent ? TidalTrack(id: "td:1", song: song, best: "lossless") : nil },
-                        sound: { _, _ in throw TidalProblem.spent(until: resets) },
-                        pieces: { _ in "" },
-                        allowance: { _ in Allowance(used: isSpent ? 300 : 212, limit: 300, resetsAt: resets) })
+        return Lossless(find: { song in
+            if how == "busy" { throw TidalProblem.busy(seconds: 240) }
+            return isSpent ? TidalTrack(id: "td:1", song: song, best: "lossless") : nil
+        }, sound: { _, _ in throw TidalProblem.spent(until: resets) }, pieces: { _ in "" },
+           allowance: { _ in Allowance(used: isSpent ? 300 : 212, limit: 300, resetsAt: resets) })
     }
 
     /// A made-up catalogue: no screenshot may ask the real YouTube.
