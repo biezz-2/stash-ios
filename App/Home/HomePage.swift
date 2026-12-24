@@ -7,6 +7,7 @@ struct HomePage: View {
     let openTab: (StashTab) -> Void
     @Environment(SyncModel.self) private var sync
     @Environment(Library.self) private var library
+    @Environment(Accounts.self) private var accounts
     @Environment(\.palette) private var palette
     @Environment(\.album) private var album
     @State private var opened: Playlist?
@@ -51,14 +52,16 @@ struct HomePage: View {
         .task { await sync.load() }
     }
 
-    /// Android's PersonalizeCard: nothing is kept on this phone yet.
+    /// Android's PersonalizeCard: nothing is kept on this phone yet. A sync alone doesn't fill Home here, so it says what is still to do.
     private var personalize: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let isConnected = !accounts.connected.isEmpty
+        return VStack(alignment: .leading, spacing: 10) {
             Text("Personalize your Home").stashFont(.titleSmall)
-            Text("Connect a service and run a sync so Stash can fill your Home with your playlists and mixes.")
+            Text(isConnected ? "Choose playlists in Sync and they show up here."
+                 : "Connect Spotify or YouTube Music, then choose the playlists to keep on this phone.")
                 .stashFont(.body).foregroundStyle(Color(palette.textSecondary))
             Button { openTab(.sync) } label: {
-                Text("Get started").stashFont(.bodyStrong).foregroundStyle(album.onAccent).padding(.horizontal, 20).frame(height: 40).background(album.accent, in: Capsule())
+                Text(isConnected ? "Choose playlists" : "Get started").stashFont(.bodyStrong).foregroundStyle(album.onAccent).padding(.horizontal, 20).frame(height: 40).background(album.accent, in: Capsule())
             }
             .buttonStyle(Pressed())
             .padding(.top, 2)

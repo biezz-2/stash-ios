@@ -45,6 +45,18 @@ final class AccountsTests: XCTestCase {
         XCTAssertTrue(store.saved.isEmpty)
     }
 
+    func testAnExpiredSignInStillCountsAsConnected() async {
+        let a = accounts()
+        XCTAssertEqual(a.connected, [])
+        await a.connect(.youtubeMusic, with: "dead")
+        XCTAssertEqual(a.connected, [])
+        store.saved["spotify"] = Data(#"{"secret":"dead","profile":{"id":"rawn","name":"Rawn"},"expired":true}"#.utf8)
+        let b = accounts()
+        XCTAssertEqual(b.connected, [.spotify])
+        await b.connect(.youtubeMusic, with: "Rawn")
+        XCTAssertEqual(b.connected, [.spotify, .youtubeMusic])
+    }
+
     func testAFailedSignInSavesNothingAndSaysWhy() async {
         let a = accounts()
         for secret in ["dead", "offline"] {

@@ -83,6 +83,9 @@ final class Accounts {
 
     func state(_ service: Service) -> State { states[service] ?? .signedOut }
 
+    /// The services to show: an expired sign-in still has its playlists.
+    var connected: [Service] { Service.allCases.filter { ![.signedOut, .connecting].contains(state($0)) } }
+
     /// Signs in with Spotify's `sp_dc` cookie, or YouTube's whole cookie header. Nothing is saved until the service has said
     /// whose it is, and another account never silently replaces the one that's there.
     func connect(_ service: Service, with secret: String) async {
