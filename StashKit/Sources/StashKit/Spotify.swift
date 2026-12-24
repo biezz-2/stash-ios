@@ -115,7 +115,7 @@ public actor SpotifyClient: MusicService {
         defer { isSigningIn = false }
         let clock = try await serverTime(), code = SpotifyCode.make(at: Int64(clock.timeIntervalSince1970))
         var r = Self.get("https://open.spotify.com/api/token?reason=transport&productType=web-player&totp=\(code)&totpServer=\(code)&totpVer=\(SpotifyCode.version)")
-        r.setValue("sp_dc=\(cookie)", forHTTPHeaderField: "Cookie")
+        if !cookie.isEmpty { r.setValue("sp_dc=\(cookie)", forHTTPHeaderField: "Cookie") }
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         r.setValue("WebPlayer", forHTTPHeaderField: "App-Platform")
         r.setValue("https://open.spotify.com/", forHTTPHeaderField: "Referer")
@@ -125,7 +125,7 @@ public actor SpotifyClient: MusicService {
         guard response.statusCode == 200 else { throw ServiceProblem.refused(response.statusCode) }
         guard let answer = try? JSONDecoder().decode(TokenAnswer.self, from: data) else { throw ServiceProblem.unreadable }
         // Spotify answers a dead cookie with a token for nobody.
-        if answer.isAnonymous == true { throw ServiceProblem.signedOut }
+        if answer.isAnonymous == true, !cookie.isEmpty { throw ServiceProblem.signedOut }
         guard let token = answer.accessToken, !token.isEmpty, let client = answer.clientId, !client.isEmpty,
               let until = answer.accessTokenExpirationTimestampMs else { throw ServiceProblem.unreadable }
         // By the phone's own clock: on one that is ahead the token would look over at once, and each request would sign in again.
