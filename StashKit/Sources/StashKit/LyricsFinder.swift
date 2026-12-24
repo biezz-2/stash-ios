@@ -62,13 +62,20 @@ public actor LyricsFinder {
         return try await youTube(video).map { Lyrics(plain: $0, source: "innertube") }
     }
 
-    /// A time for each word of a song whose words are here without. Nil when nobody has them. By itself Stash asks this once a song; [byHand], each time, and Apple's too.
-    public func withWordTimes(_ track: Track, byHand: Bool = false) async -> Lyrics? {
+    /// A time for each word of a song whose words are here without. Nil when nobody has them; when a site couldn't be asked and the others have none, that is thrown.
+    /// By itself Stash asks this once a song; [byHand], each time, and Apple's too.
+    public func withWordTimes(_ track: Track, byHand: Bool = false) async throws -> Lyrics? {
         guard byHand || lookedAgain.insert(track.id).inserted else { return nil }
         let song = WordsWanted(track)
-        var found = try? await words(song, false)
-        if byHand, found == nil { found = (try? await apple(song, false))?.flatMap { $0.ttml == nil ? nil : $0 } }
-        guard var found = found.flatMap({ $0 }) else { return nil }
+        var found: Lyrics?, trouble: (any Error)?
+        do { found = try await words(song, false) } catch { trouble = error }
+        if byHand, found == nil {
+            do { if let apple = try await apple(song, false), apple.ttml != nil { found = apple } } catch { trouble = trouble ?? error }
+        }
+        guard var found else {
+            if let trouble { throw trouble }
+            return nil
+        }
         found.offsetMs = (try? store.lyrics(of: track))?.lyrics.offsetMs ?? 0
         try? store.keep(found, for: track, at: now())
         return found

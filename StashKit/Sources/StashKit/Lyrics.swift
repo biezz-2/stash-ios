@@ -104,6 +104,11 @@ public struct LyricsRow: Identifiable, Equatable, Sendable {
         }
     }
     public func isLive(at ms: Int) -> Bool { ms >= from && ms < to ?? .max }
+    /// Whether anyone sings in it: the voices behind the line can begin before it and go on after.
+    public func isSounding(at ms: Int) -> Bool {
+        guard case .words(let line) = content else { return isLive(at: ms) }
+        return ms >= line.backing.reduce(from) { min($0, $1.from) } && ms < line.backing.reduce(to ?? .max) { max($0, $1.to) }
+    }
     /// How far through it the song is, 0 to 1; nil where it has no end.
     public func progress(at ms: Int) -> Double? { to.map { $0 > from ? min(max(Double(ms - from) / Double($0 - from), 0), 1) : 1 } }
 

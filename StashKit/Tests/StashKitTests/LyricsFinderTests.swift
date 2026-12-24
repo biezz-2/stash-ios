@@ -88,10 +88,10 @@ final class LyricsFinderTests: XCTestCase {
         sites.answer("lrc.red/api/v1", #"{"results":[{"timing_type":"line","isrc":"USAAA0000001","track_name":"Words","artist_name":"Low"},{"timing_type":"word","isrc":"usaaa0000002","track_name":"Words","artist_name":"Low","duration":201},{"timing_type":"word","isrc":"USAAA0000003","track_name":"Words","artist_name":"Low","duration":240}]}"#)
         sites.answer("lyrics-storage.binimum.org/USAAA0000002", Self.words)
         await finder.setOffset(300, of: song)
-        let better = await finder.withWordTimes(song)
+        let better = try await finder.withWordTimes(song)
         XCTAssertEqual(better?.source, "binimum")
         XCTAssertEqual(better?.offsetMs, 300, "the listener's own setting stays")
-        let once = await finder.withWordTimes(song), kept = await finder.kept(for: song)
+        let once = try await finder.withWordTimes(song), kept = await finder.kept(for: song)
         XCTAssertNil(once, "once a song")
         XCTAssertEqual(kept, better)
     }
