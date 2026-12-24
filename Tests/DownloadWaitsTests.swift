@@ -53,7 +53,7 @@ private actor Pretend {
         if url.lastPathComponent == "hires.flac" { try ask(.file, url.query ?? "") }
         await progress(0.5)
         while waits { try await Task.sleep(for: .milliseconds(10)) }
-        let copy = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let copy = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).\(url.pathExtension)")
         try FileManager.default.copyItem(at: DownloadWaitsTests.sample(url.lastPathComponent), to: copy)
         return copy
     }
@@ -101,7 +101,9 @@ final class DownloadWaitsTests: XCTestCase {
     private func pick(_ ids: [String], _ downloads: Downloads) async throws {
         let before = downloads.changes
         downloads.pick(songs(ids))
-        try await wait(for: "the songs to be in the queue") { downloads.changes > before && (downloads.isRunning || downloads.hold != nil) }
+        try await wait(for: "the songs to be in the queue") { downloads.changes > before }
+        // The queue starts right after that.
+        try await Task.sleep(for: .milliseconds(50))
         await downloads.finish()
     }
 

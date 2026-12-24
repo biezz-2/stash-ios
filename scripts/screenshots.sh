@@ -80,7 +80,6 @@ shot light-search-results 6 -tab search -search 'marlow vane'
 shot light-search-album 7 -tab search -search 'marlow vane' -album YES
 shot light-sync-expired 5 -tab sync -accounts YES
 shot light-sync-choose 5 -tab sync -accounts YES -choose spotify
-shot light-after-restart 5 -tab library
 # Songs that wait, and how the listener sees why.
 xcrun simctl ui "$PHONE" appearance dark
 shot dark-search-metered 4 -tab search -search 'marlow vane' -pick 8 -metered YES
@@ -90,4 +89,6 @@ shot dark-downloads-metered 5 -tab sync -page downloads -metered YES
 shot dark-downloads-youtube 5 -tab sync -page downloads -youtube busy
 shot dark-liked-service 14 -tab library -chip liked -accounts YES -connected YES -pretend YES -likes YES
 shot dark-home-liked 8 -tab home -accounts YES -connected YES -pretend YES
+xcrun simctl ui "$PHONE" appearance light
+shot light-after-restart 5 -tab library
 ls -l "$OUT"
