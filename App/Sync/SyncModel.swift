@@ -9,6 +9,8 @@ final class SyncModel {
     enum Phase: Equatable { case fetching, reading(name: String, done: Int, total: Int) }
 
     private(set) var playlists: [Playlist] = []
+    /// The songs on this phone that are liked on a service whose liked songs are kept, as `Track` ids.
+    private(set) var serviceLikes: [Int64] = []
     /// Nil when no sync is running.
     private(set) var phase: Phase?
     /// How far along the sync is, 0 to 1.
@@ -56,8 +58,9 @@ final class SyncModel {
     func load() async {
         guard let syncer else { return trouble = "Your library couldn't be opened." }
         do {
-            let found = try await syncer.playlists()
+            let found = try await syncer.playlists(), likes = try await syncer.serviceLikes()
             if found != playlists { playlists = found }
+            if likes != serviceLikes { serviceLikes = likes }
         } catch { trouble = "Your playlists couldn't be read. \(error)" }
     }
 
