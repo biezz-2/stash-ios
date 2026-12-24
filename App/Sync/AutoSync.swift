@@ -37,9 +37,11 @@ enum AutoSync {
         sync.plan()
         await sync.catchUp()
         await sync.finish()
-        // Whatever iOS's time allows; the rest waits for the next time. A sync that was cut off starts the downloads too: too late now, unless
-        // the listener has opened Stash meanwhile.
-        if !Task.isCancelled { await downloads.finish() } else if !isOnScreen() { downloads.suspend() }
+        // Whatever iOS's time allows; the rest waits for the next time.
+        if !Task.isCancelled { await downloads.finish() }
+        guard Task.isCancelled else { return }
+        // A sync that was cut off starts the downloads too: too late now. For a listener who has opened Stash meanwhile they go on.
+        if isOnScreen() { downloads.start() } else { downloads.suspend() }
     }
 
     /// The task's name as this copy of Stash permits it. AltStore and SideStore put their own app id in it when they install Stash, and iOS

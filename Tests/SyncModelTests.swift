@@ -167,6 +167,18 @@ final class SyncModelTests: XCTestCase {
         XCTAssertEqual(again.picked.map(\.count), [1, 1])
     }
 
+    /// A song waits to be downloaded. `service.read` has a "download" each time it is begun.
+    private func downloads(for m: SyncModel) async throws -> Downloads {
+        let service = service!, library = Library(folder: folder)
+        try await DownloadQueue(path: folder.appending(path: "library.db").path(percentEncoded: false)).pick([RemoteTrack(id: "a", title: "A", artists: ["A"], durationMs: 200_000)])
+        let downloads = Downloads(library: library, defaults: defaults, sound: { _ in
+            _ = try await service.tracks(of: "download")
+            throw CancellationError()
+        }, watchesNetwork: false)
+        m.onChange = { downloads.start() }
+        return downloads
+    }
+
     /// iOS takes its time back while the sync is still reading: no song is begun, and iOS hears at once that Stash is done.
     func testTheEndOfIOSsTimeStartsNoDownloads() async throws {
         let before = try await reading("p")
@@ -174,14 +186,7 @@ final class SyncModelTests: XCTestCase {
         await before.finish()
         for isOnScreen in [false, true] {
             defaults.removeObject(forKey: "lastSync")
-            let m = model(), library = Library(folder: folder), service = service!
-            let queue = try DownloadQueue(path: folder.appending(path: "library.db").path(percentEncoded: false))
-            try await queue.pick([RemoteTrack(id: "a", title: "A", artists: ["A"], durationMs: 200_000)])
-            let downloads = Downloads(library: library, defaults: defaults, sound: { _ in
-                _ = try await service.tracks(of: "download")
-                throw CancellationError()
-            }, watchesNetwork: false)
-            m.onChange = { downloads.start() }
+            let m = model(), downloads = try await downloads(for: m)
             m.schedule.isOn = true
             var isDone: Bool?
             let work = Task {
@@ -200,6 +205,24 @@ final class SyncModelTests: XCTestCase {
             await downloads.finish()
             if !isOnScreen { try await read(["p", "p"]) }
         }
+    }
+
+    /// The sync is over and its songs are coming in when the listener opens Stash. Then iOS takes its time back: they go on coming in.
+    func testTheEndOfIOSsTimeStopsNoDownloadsOnTheScreen() async throws {
+        await service.set(waits: true)
+        let m = model(), downloads = try await downloads(for: m)
+        m.schedule.isOn = true
+        let work = Task { await AutoSync.use(m, downloads, isOnScreen: { true }) }
+        try await read(["download"])
+        // What opening Stash does.
+        downloads.start()
+        m.cutOff()
+        downloads.suspend()
+        work.cancel()
+        await work.value
+        try await read(["download", "download"])
+        downloads.suspend()
+        await downloads.finish()
     }
 
     /// Auto-sync takes over what was picked and never read.
