@@ -94,7 +94,7 @@ private struct OffsetSheet: View {
                     Toggle(isOn: $isForAll) { Text("Apply to all songs on \(output.name)").stashFont(.body) }.tint(album.accent)
                 }
                 Text(verbatim: LyricsOffset.said(Int((seconds * 1000).rounded()))).stashFont(.titleSmall).padding(.top, 4)
-                Slider(value: $seconds, in: -5...5, step: 0.1) { isMoving in if !isMoving { set(seconds) } }.tint(album.accent).accessibilityLabel("Seconds")
+                Slider(value: $seconds, in: -5...5, step: 0.1, onEditingChanged: { isMoving in if !isMoving { set(seconds) } }).tint(album.accent).accessibilityLabel("Seconds")
                     .accessibilityValue(LyricsOffset.said(Int((seconds * 1000).rounded())))
                 if let other { Text(other).stashFont(.bodySmall).foregroundStyle(Color(palette.textSecondary)) }
                 Text("Further out:").stashFont(.label).foregroundStyle(Color(palette.textSecondary)).padding(.top, 4)

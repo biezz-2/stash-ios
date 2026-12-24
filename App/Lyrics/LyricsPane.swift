@@ -257,7 +257,7 @@ private struct LyricRow: View {
     @ViewBuilder private var content: some View {
         switch row.content {
         case .line(let text):
-            Text(verbatim: text).font(.custom("SpaceGrotesk-Bold", fixedSize: look.size)).multilineTextAlignment(row.isRightToLeft ? .trailing : .leading)
+            Text(verbatim: text).font(.custom("SpaceGrotesk-Bold", fixedSize: look.size))
                 .foregroundStyle(phase == .coming ? look.dim : look.bright).padding(.vertical, look.size * 0.2)
         case .words(let line): SungLine(row: row, line: line, look: look, isSounding: isSounding, isSung: phase == .sung)
         case .rest:
@@ -282,7 +282,7 @@ private struct SungLine: View {
     var body: some View {
         // Only the lines that are being sung are drawn over and over.
         TimelineView(.animation(paused: !isSounding || !player.isPlaying)) { context in
-            Voices(row: row, line: line, look: look, date: context.date, ms: isSounding ? nil : isSung ? .max : 0)
+            Voices(row: row, line: line, look: look, date: context.date, ms: isSounding ? nil : isSung ? Int.max : 0)
         }
         .padding(.vertical, look.size * 0.2)
     }
@@ -298,15 +298,15 @@ private struct SungLine: View {
         @Environment(LyricsModel.self) private var lyrics
 
         var body: some View {
-            let ms = ms ?? lyrics.clock(player.isPlaying ? player.heard : player.position)
+            let at = ms ?? lyrics.clock(player.isPlaying ? player.heard : player.position)
             VStack(alignment: row.isOpposite ? .trailing : .leading, spacing: 4) {
                 if row.isRightToLeft {
                     // Joined letters can't be taken apart, so these light up a word at a time.
-                    LitText(words: row.lit(at: ms), ink: look.bright).font(.custom("SpaceGrotesk-Bold", fixedSize: look.size))
+                    LitText(words: row.lit(at: at), ink: look.bright).font(.custom("SpaceGrotesk-Bold", fixedSize: look.size))
                 } else {
-                    if !line.lead.syllables.isEmpty { VoiceLine(voice: line.lead, ms: ms, size: look.size, font: "SpaceGrotesk-Bold", bright: look.bright, dim: look.dim, isTrailing: row.isOpposite) }
+                    if !line.lead.syllables.isEmpty { VoiceLine(voice: line.lead, ms: at, size: look.size, font: "SpaceGrotesk-Bold", bright: look.bright, dim: look.dim, isTrailing: row.isOpposite) }
                     ForEach(Array(line.backing.enumerated()), id: \.offset) { _, voice in
-                        VoiceLine(voice: voice, ms: ms, size: look.size * 0.72, font: "SpaceGrotesk-Medium", bright: look.bright.opacity(0.82), dim: look.dim.opacity(0.8), isTrailing: row.isOpposite)
+                        VoiceLine(voice: voice, ms: at, size: look.size * 0.72, font: "SpaceGrotesk-Medium", bright: look.bright.opacity(0.82), dim: look.dim.opacity(0.8), isTrailing: row.isOpposite)
                     }
                 }
             }
@@ -340,7 +340,7 @@ private struct VoiceLine: View {
     private func glyphs(_ text: String, _ look: WordLook, glow: Double = 0) -> some View {
         Text(verbatim: text).font(.custom(font, fixedSize: size)).fixedSize()
             .foregroundStyle(LinearGradient(colors: [bright, dim], startPoint: UnitPoint(x: look.light, y: 0.5), endPoint: UnitPoint(x: look.light + WordLook.edge, y: 0.5)))
-            .shadow(color: bright.opacity(look.glow * 0.35), radius: look.glow > 0 ? 4 + glow * look.glow : 0)
+            .shadow(color: bright.opacity(look.glow * 0.35), radius: CGFloat(look.glow > 0 ? 4 + glow * look.glow : 0))
             .scaleEffect(look.scale)
             .offset(y: look.drop * size)
     }
@@ -403,12 +403,21 @@ struct RestNotes: View {
             let breath = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
             HStack(spacing: size * 0.56) {
                 ForEach(0..<3, id: \.self) { n in
-                    Text(verbatim: "♪").font(.custom("SpaceGrotesk-Bold", fixedSize: size)).opacity(!isLive ? 1 : done < Double(n) / 3 ? 0.35 : reduceMotion ? 1 : 0.8 + 0.2 * sin(2 * .pi * (breath - Double(n) / 6)))
+                    Text(verbatim: "♪").font(.custom("SpaceGrotesk-Bold", fixedSize: size)).opacity(light(n, done, breath))
                 }
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Instrumental break")
+    }
+
+    /// A note that has come up breathes slowly, each a step behind the one before.
+    private func light(_ n: Int, _ done: Double, _ breath: Double) -> Double {
+        if !isLive { return 1 }
+        if done < Double(n) / 3 { return 0.35 }
+        if reduceMotion { return 1 }
+        let phase = 2 * Double.pi * (breath - Double(n) / 6)
+        return 0.8 + 0.2 * sin(phase)
     }
 }
 
