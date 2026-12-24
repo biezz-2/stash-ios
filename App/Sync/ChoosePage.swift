@@ -192,7 +192,7 @@ struct PlaylistPage: View {
             }
             .padding(.horizontal, 8)
             List {
-                header(now).songRow()
+                header(now, here).songRow()
                 if let songs {
                     if songs.isEmpty { waiting(now).songRow() }
                     ForEach(Array(songs.enumerated()), id: \.offset) { _, song in
@@ -209,11 +209,12 @@ struct PlaylistPage: View {
         .task(id: now) { songs = await sync.songs(in: now.id) }
     }
 
-    private func header(_ now: Playlist) -> some View {
+    private func header(_ now: Playlist, _ here: [Track]) -> some View {
         VStack(spacing: 6) {
             RemoteCover(url: now.artURL, corner: 12, size: 200).frame(width: 200, height: 200)
             Text(now.name).stashFont(.headline).multilineTextAlignment(.center).padding(.top, 10).accessibilityAddTraits(.isHeader)
             Text(now.keptLine).stashFont(.body).foregroundStyle(Color(palette.textSecondary))
+            if !here.isEmpty { PlayButtons(tracks: here) }
         }
         .frame(maxWidth: .infinity)
     }

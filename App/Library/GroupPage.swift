@@ -31,7 +31,6 @@ struct GroupPage: View {
     @Environment(Library.self) private var library
     @Environment(Player.self) private var player
     @Environment(\.palette) private var palette
-    @Environment(\.album) private var album
     @Environment(\.dismiss) private var dismiss
 
     /// As the library has them now: one may have been liked or deleted since the page opened.
@@ -70,16 +69,28 @@ struct GroupPage: View {
                 .padding(.top, 10)
                 .accessibilityAddTraits(.isHeader)
             Text(describe(group, count: tracks.count)).stashFont(.body).foregroundStyle(Color(palette.textSecondary))
-            HStack(spacing: 12) {
-                button("Play", "play.fill", fill: album.accent, ink: album.onAccent) {
-                    player.setShuffled(false)
-                    player.play(tracks)
-                }
-                button("Shuffle", "shuffle", fill: Color(palette.elevated), ink: Color(palette.text)) { player.shuffle(tracks) }
-            }
-            .padding(.top, 10)
+            PlayButtons(tracks: tracks)
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// Play and Shuffle, over a list of songs.
+struct PlayButtons: View {
+    let tracks: [Track]
+    @Environment(Player.self) private var player
+    @Environment(\.palette) private var palette
+    @Environment(\.album) private var album
+
+    var body: some View {
+        HStack(spacing: 12) {
+            button("Play", "play.fill", fill: album.accent, ink: album.onAccent) {
+                player.setShuffled(false)
+                player.play(tracks)
+            }
+            button("Shuffle", "shuffle", fill: Color(palette.elevated), ink: Color(palette.text)) { player.shuffle(tracks) }
+        }
+        .padding(.top, 10)
     }
 
     private func button(_ title: LocalizedStringKey, _ icon: String, fill: Color, ink: Color, _ action: @escaping () -> Void) -> some View {
