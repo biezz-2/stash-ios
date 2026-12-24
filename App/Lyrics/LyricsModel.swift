@@ -66,7 +66,7 @@ final class LyricsModel {
     static func built(_ library: Library) -> LyricsModel {
         let file = library.folder.appending(path: "library.db").path(percentEncoded: false), youTube = YouTubeSound(send: Downloads.youTube)
         return LyricsModel {
-            try LyricsFinder(path: file, version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0", send: Journal.shared.noting("lyrics", unnamed: true, Downloads.plain),
+            try LyricsFinder(path: file, version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0", send: Journal.shared.noting("lyrics", showsPath: false, Downloads.plain),
                              youTube: { try await youTube.lyrics(of: $0) })
         }
     }
