@@ -1,0 +1,33 @@
+{
+  "name": "Stash",
+  "subtitle": "Your music, on your phone",
+  "description": "Early versions of Stash for iPhone.",
+  "iconURL": "https://stashfm.app/apple-touch-icon.png",
+  "website": "https://stashfm.app",
+  "apps": [
+    {
+      "name": "Stash",
+      "bundleIdentifier": "app.stashfm.ios",
+      "developerName": "Stash",
+      "subtitle": "Your music, on your phone",
+      "localizedDescription": "Brings your Spotify and YouTube Music library onto your phone, and plays it offline.",
+      "iconURL": "https://stashfm.app/apple-touch-icon.png",
+      "category": "entertainment",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "buildVersion": "130",
+          "date": "2026-12-24",
+          "localizedDescription": "The first test version of Stash for iPhone. Search for music, download it, and play it offline. You can also connect Spotify or YouTube Music and bring your playlists along.",
+          "downloadURL": "https://github.com/rawnaldclark/stash-ios/releases/download/v0.1.0-beta.1/Stash-iPhone-0.1.0-beta1.ipa",
+          "size": 3723419,
+          "minOSVersion": "17.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ]
+}
