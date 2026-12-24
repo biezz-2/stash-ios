@@ -16,14 +16,14 @@ final class Library {
     @ObservationIgnored private var store: LibraryStore?
     @ObservationIgnored private let files: MusicFiles
     @ObservationIgnored let folder: URL
-    /// There was no library when Stash started: it has just been put on this phone.
+    /// Stash had no folder when it started: it has just been put on this phone.
     @ObservationIgnored let isNew: Bool
 
     init(folder: URL = .applicationSupportDirectory.appending(path: "Stash")) {
         files = MusicFiles(root: folder)
         self.folder = folder
-        // Only when iOS clearly says so. After a restart of the phone it can't read the file before the first unlock, but it does know of it.
-        do { isNew = try !folder.appending(path: "library.db").checkResourceIsReachable() } catch { isNew = (error as? CocoaError)?.code == .fileReadNoSuchFile }
+        // Only when iOS clearly says so. Before the first unlock after a restart it can't read a file, but it does know what is there.
+        do { isNew = try !folder.checkResourceIsReachable() } catch { isNew = (error as? CocoaError)?.code == .fileReadNoSuchFile }
         open()
     }
 

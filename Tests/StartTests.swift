@@ -28,6 +28,23 @@ final class StartTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: folder.appending(path: "library.db").path(percentEncoded: false))
     }
 
+    func testSettingsAreReadFromTheirFileWhenIOSDoesntTellThem() throws {
+        let key = "startTestsOnly", file = URL.temporaryDirectory.appending(path: UUID().uuidString + ".plist")
+        defaults.fallBack(on: file)
+        XCTAssertNil(defaults.object(forKey: key))
+        try PropertyListSerialization.data(fromPropertyList: [key: 7], format: .binary, options: 0).write(to: file)
+        defaults.fallBack(on: file)
+        XCTAssertEqual(defaults.integer(forKey: key), 7)
+        defaults.set(8, forKey: key)
+        XCTAssertEqual(defaults.integer(forKey: key), 8, "what is set since then goes first")
+        // The app's own are where they are looked for.
+        UserDefaults.standard.set(true, forKey: key)
+        let end = Date().addingTimeInterval(40)
+        while NSDictionary(contentsOf: UserDefaults.file)?[key] == nil, Date() < end { Thread.sleep(forTimeInterval: 0.1) }
+        XCTAssertNotNil(NSDictionary(contentsOf: UserDefaults.file)?[key])
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+
     func testWhatCouldntBeOpenedAtTheStartIsOpenedLater() async throws {
         do {
             let library = Library(folder: folder), player = Player(library: library), sync = sync()
