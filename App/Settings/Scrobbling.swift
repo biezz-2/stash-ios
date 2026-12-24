@@ -129,7 +129,7 @@ final class Scrobbling {
         guard byHand else { return }
         switch end {
         case .sent(0): said = "No new scrobbles to send."
-        case .sent(let n), .held(let n) where n > 0: said = "Sent \(n) \(n == 1 ? "scrobble" : "scrobbles") to Last.fm."
+        case .sent(let n) where n > 0, .held(let n) where n > 0: said = "Sent \(n) \(n == 1 ? "scrobble" : "scrobbles") to Last.fm."
         case .held: said = "Couldn't reach Last.fm. Your plays stay queued and will be sent later."
         case .signedOut: said = nil
         default: break
