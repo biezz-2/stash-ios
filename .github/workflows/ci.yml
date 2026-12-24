@@ -13,6 +13,10 @@ on:
       only:
         description: One class of tests, such as LyricsPageTests, instead of all
         type: string
+      phone:
+        description: Build the file for a phone too, and try it over beta 1
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -69,8 +73,16 @@ jobs:
           name: screenshots
           path: shots
           if-no-files-found: error
+      - name: This build over beta 1
+        if: inputs.phone
+        run: |
+          git fetch -q --depth 1 origin tag v0.1.0-beta.1
+          git worktree add -q ../beta1 v0.1.0-beta.1
+          (cd ../beta1 && xcodegen generate -q && xcodebuild -project Stash.xcodeproj -scheme Stash -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 CODE_SIGN_IDENTITY=- build | tail -3)
+          bash scripts/over_beta1.sh ../beta1/build/Build/Products/Debug-iphonesimulator/Stash.app build/Build/Products/Debug-iphonesimulator/Stash.app
       - name: Build for a phone (unsigned, for sideloading tools that sign it)
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || inputs.phone
         env:
           # Without these the app downloads from YouTube alone.
           CONFIG_URL: ${{ secrets.STASH_CONFIG_URL }}
@@ -88,6 +100,31 @@ jobs:
           mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Stash.app Payload/ && zip -qry Stash-unsigned.ipa Payload
           # Finds the lines of the source behind a crash report of this build.
           (cd build/Build/Products/Release-iphoneos && zip -qry "$GITHUB_WORKSPACE/Stash.dSYM.zip" Stash.app.dSYM)
+      # Says which values the build got, never the values.
+      - name: What the phone file holds
+        if: github.ref == 'refs/heads/main' || inputs.phone
+        run: |
+          mkdir look && unzip -q Stash-unsigned.ipa -d look
+          read_plist() { /usr/libexec/PlistBuddy -c "Print :$1" look/Payload/Stash.app/Info.plist 2> /dev/null || true; }
+          for k in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion MinimumOSVersion; do echo "$k: $(read_plist $k)"; done
+          for k in StashConfigURL StashConfigKey LastFmKey LastFmSecret LastFmServer; do
+            if [ -n "$(read_plist $k)" ]; then echo "$k: filled in"; else echo "$k: empty"; fi
+          done
+          lipo -archs look/Payload/Stash.app/Stash
+          cp Stash-unsigned.ipa Stash-iPhone-test.ipa && ls -l Stash-iPhone-test.ipa && shasum -a 256 Stash-iPhone-test.ipa
+      - uses: actions/upload-artifact@v4
+        if: inputs.phone
+        with:
+          name: Stash-iPhone-test
+          path: Stash-iPhone-test.ipa
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: inputs.phone
+        with:
+          name: Stash-iPhone-test-crash-names
+          path: Stash.dSYM.zip
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main'
         with:
