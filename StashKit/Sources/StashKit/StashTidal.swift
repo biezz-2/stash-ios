@@ -251,7 +251,9 @@ public actor StashTidal {
     private func found() async throws -> URL {
         if config == nil, let kept = tools.kept().flatMap(StashConfig.init) { config = kept }
         if config == nil || tools.now().timeIntervalSince(readAt) >= 6 * 3600 {
-            do { try await read() } catch { if config == nil { throw error } else { readAt = tools.now().addingTimeInterval(-6 * 3600 + 600) } }
+            do { try await read() } catch StashConfig.Problem.refused(let status) where config == nil && status >= 500 {
+                throw ServiceProblem.refused(status)
+            } catch { if config == nil { throw error } else { readAt = tools.now().addingTimeInterval(-6 * 3600 + 600) } }
         }
         if let source { return source }
         var failure: (any Error)?
@@ -260,6 +262,7 @@ public actor StashTidal {
             r.setValue(agent, forHTTPHeaderField: "User-Agent")
             do {
                 let (data, response) = try await tools.send(r)
+                if response.statusCode >= 500 { failure = ServiceProblem.refused(response.statusCode) }
                 guard response.statusCode == 200, let manifest = JSON(data) else { continue }
                 // The one whose manifest is Tidal's and that gives sound.
                 if manifest["id"]?.text == "tidal", manifest["resources"]?.array?.contains(.string("stream")) == true {
@@ -269,7 +272,7 @@ public actor StashTidal {
                 }
             } catch { failure = error }
         }
-        // Not reached is not the same as not there: the first passes.
+        // Not reached, or in trouble, is not the same as not there: that passes.
         throw failure ?? TidalProblem.off
     }
 
