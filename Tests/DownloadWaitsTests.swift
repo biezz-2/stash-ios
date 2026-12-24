@@ -375,6 +375,22 @@ final class DownloadWaitsTests: XCTestCase {
         XCTAssertEqual(asked, 0)
     }
 
+    /// More was asked for just before iOS took its time back: that waits for the next start too.
+    func testWhatIOSStoppedDoesntStartOverByItself() async throws {
+        await pretend.set(waits: true)
+        let downloads = downloads()
+        downloads.pick(songs(["a", "b", "c", "d"]))
+        try await wait(for: "three to be under way") { downloads.active.filter { $0.progress == 0.5 }.count == 3 }
+        downloads.start()
+        downloads.suspend()
+        try await wait(for: "them to stop") { !downloads.isRunning }
+        await pretend.set(waits: false)
+        XCTAssertEqual(downloads.waitingCount, 4)
+        downloads.start()
+        await downloads.finish()
+        XCTAssertEqual(library.tracks.count, 4)
+    }
+
     // MARK: Mobile data
 
     func testASongPickedOnMobileDataSaysWhyItWaitsAndCanComeInNow() async throws {

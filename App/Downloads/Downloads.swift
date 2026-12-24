@@ -238,7 +238,11 @@ final class Downloads {
     }
 
     /// iOS is taking its time back: what is under way waits for the next start.
-    func suspend() { run?.cancel(); for work in works.values { work.cancel() } }
+    func suspend() {
+        startAgain = false
+        run?.cancel()
+        for work in works.values { work.cancel() }
+    }
 
     /// Waits until nothing more can be downloaded now.
     func finish() async { while let run { await run.value } }
@@ -276,7 +280,6 @@ final class Downloads {
 
     private func stop(for reason: Hold) {
         hold = reason
-        startAgain = false
         suspend()
     }
 

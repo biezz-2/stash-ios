@@ -15,12 +15,7 @@ enum AutoSync {
             MainActor.assumeIsolated {
                 Journal.shared.note("sync", "iOS woke Stash for it")
                 let work = Task {
-                    sync.openAgain()
-                    sync.plan()
-                    await sync.catchUp()
-                    await sync.finish()
-                    // Whatever iOS's time allows; the rest waits for the next time.
-                    await downloads.finish()
+                    await Self.use(sync, downloads)
                     task.setTaskCompleted(success: !Task.isCancelled)
                 }
                 task.expirationHandler = {
@@ -34,6 +29,17 @@ enum AutoSync {
             }
         }
         if !isPermitted { Journal.shared.note("sync", "iOS won't wake Stash for it: \(id) isn't permitted") }
+    }
+
+    /// What Stash does with the time iOS gives it. When that is taken back, this ends at once.
+    static func use(_ sync: SyncModel, _ downloads: Downloads, isOnScreen: @MainActor () -> Bool = { UIApplication.shared.applicationState == .active }) async {
+        sync.openAgain()
+        sync.plan()
+        await sync.catchUp()
+        await sync.finish()
+        // Whatever iOS's time allows; the rest waits for the next time. A sync that was cut off starts the downloads too: too late now, unless
+        // the listener has opened Stash meanwhile.
+        if !Task.isCancelled { await downloads.finish() } else if !isOnScreen() { downloads.suspend() }
     }
 
     /// The task's name as this copy of Stash permits it. AltStore and SideStore put their own app id in it when they install Stash, and iOS

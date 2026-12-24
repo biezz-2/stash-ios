@@ -167,6 +167,41 @@ final class SyncModelTests: XCTestCase {
         XCTAssertEqual(again.picked.map(\.count), [1, 1])
     }
 
+    /// iOS takes its time back while the sync is still reading: no song is begun, and iOS hears at once that Stash is done.
+    func testTheEndOfIOSsTimeStartsNoDownloads() async throws {
+        let before = try await reading("p")
+        before.cutOff()
+        await before.finish()
+        for isOnScreen in [false, true] {
+            defaults.removeObject(forKey: "lastSync")
+            let m = model(), library = Library(folder: folder), service = service!
+            let queue = try DownloadQueue(path: folder.appending(path: "library.db").path(percentEncoded: false))
+            try await queue.pick([RemoteTrack(id: "a", title: "A", artists: ["A"], durationMs: 200_000)])
+            let downloads = Downloads(library: library, defaults: defaults, sound: { _ in
+                _ = try await service.tracks(of: "download")
+                throw CancellationError()
+            }, watchesNetwork: false)
+            m.onChange = { downloads.start() }
+            m.schedule.isOn = true
+            var isDone: Bool?
+            let work = Task {
+                await AutoSync.use(m, downloads, isOnScreen: { isOnScreen })
+                isDone = !Task.isCancelled
+            }
+            try await read(isOnScreen ? ["p", "p", "p"] : ["p", "p"])
+            m.cutOff()
+            downloads.suspend()
+            work.cancel()
+            for _ in 0..<100 where isDone == nil { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(isDone, false)
+            // Somebody who has opened Stash meanwhile sees their songs come in.
+            if isOnScreen { try await read(["p", "p", "p", "download"]) }
+            downloads.suspend()
+            await downloads.finish()
+            if !isOnScreen { try await read(["p", "p"]) }
+        }
+    }
+
     /// Auto-sync takes over what was picked and never read.
     func testThePhoneStaysAwakeForAnAutoSyncThatReadsWhatWasPicked() async throws {
         let before = try await reading("p")
