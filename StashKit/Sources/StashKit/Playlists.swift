@@ -61,12 +61,14 @@ extension LibraryStore {
     // MARK: What a sync brings
 
     /// Files the playlists of [kind] a service listed, and returns how many are new. Those it didn't list are gone only when the
-    /// list is whole.
+    /// list is whole. A mix that is switched on never is: a service shows some mixes one day and others the next.
     @discardableResult
     func list(_ listed: Remote<RemotePlaylist>, kind: Playlist.Kind, of service: String, at date: Date) throws -> Int {
         try db.transaction {
             let known = Set(try db.query("SELECT ref FROM playlists WHERE service = ?", [.text(service)]) { $0.text(0) ?? "" })
-            if listed.isComplete { try db.run("UPDATE playlists SET is_gone = 1 WHERE service = ? AND kind = ?", [.text(service), .text(kind.rawValue)]) }
+            if listed.isComplete {
+                try db.run("UPDATE playlists SET is_gone = NOT (kind = 'mix' AND is_on) WHERE service = ? AND kind = ?", [.text(service), .text(kind.rawValue)])
+            }
             for p in listed.items {
                 // The picture stays when the service leaves it out this time.
                 try db.run("""

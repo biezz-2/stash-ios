@@ -56,9 +56,15 @@ public actor Syncer {
         var report = SyncReport()
         await progress(.listing)
         do {
-            let playlists = try await service.playlists()
-            var mixes = Remote<RemotePlaylist>([], isComplete: false)
-            do { mixes = try await service.mixes() } catch { try Self.stop(on: error); report.troubled.append("Mixes") }
+            // A list that can't be read costs neither the other one nor the songs of Liked Songs and what is picked already.
+            var playlists = Remote<RemotePlaylist>([], isComplete: false), mixes = playlists, failure: (any Error)?
+            do { playlists = try await service.playlists() } catch { try Self.stop(on: error); failure = error }
+            do { mixes = try await service.mixes() } catch {
+                try Self.stop(on: error)
+                // Neither works: it's the service, and asking for each playlist would take long for nothing.
+                if let failure { throw failure }
+                report.troubled.append("Mixes")
+            }
             try Task.checkCancellation()
             // A mix the listener has saved is listed twice: it stays a mix.
             let mixIDs = Set(mixes.items.map(\.id))
