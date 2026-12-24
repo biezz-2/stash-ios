@@ -8,7 +8,7 @@ private actor Pretend {
     private var problems: [String: [any Error]] = [:]
     private var forGood: [Place: any Error] = [:]
     private var lacks = Set<String>()
-    private var waits = false
+    private var waits = false, takes = 0.0
     private(set) var asked: [String] = []
 
     func fail(_ place: Place, _ song: String, _ errors: [any Error]) { problems["\(place) \(song)"] = errors }
@@ -16,6 +16,8 @@ private actor Pretend {
     /// Tidal doesn't have it.
     func lack(_ song: String) { lacks.insert(song) }
     func set(waits: Bool) { self.waits = waits }
+    /// How long each file takes to come in, in seconds.
+    func set(takes: Double) { self.takes = takes }
     func count(_ place: Place, _ song: String? = nil) -> Int {
         let key = "\(place) \(song ?? "")"
         return asked.filter { song == nil ? $0.hasPrefix(key) : $0 == key }.count
@@ -52,7 +54,11 @@ private actor Pretend {
         // Only Tidal's files break off: YouTube's come from somewhere else.
         if url.lastPathComponent == "hires.flac" { try ask(.file, url.query ?? "") }
         await progress(0.5)
-        while waits { try await Task.sleep(for: .milliseconds(10)) }
+        let end = Date().addingTimeInterval(takes)
+        while waits || Date() < end {
+            try await Task.sleep(for: .milliseconds(10))
+            await progress(0.5)
+        }
         let copy = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).\(url.pathExtension)")
         try FileManager.default.copyItem(at: DownloadWaitsTests.sample(url.lastPathComponent), to: copy)
         return copy
@@ -344,6 +350,18 @@ final class DownloadWaitsTests: XCTestCase {
         XCTAssertEqual(reasons(downloads), ["Tidal didn't give a file for this song"])
         await downloads.finish()
         XCTAssertNil(downloads.hold)
+    }
+
+    /// Nor when the others' files take longer than the wait: Stash is at work all that time.
+    func testABusyTidalForOneSongIsNoticedWhileLongFilesComeIn() async throws {
+        await pretend.fail(.find, "a", Array(repeating: TidalProblem.busy(seconds: 1), count: 100))
+        await pretend.set(takes: 8)
+        let downloads = downloads(fallback: false, patience: 6)
+        downloads.pick(songs(["a"] + (1...12).map { "s\($0)" }))
+        try await wait(for: "the song to be given up") { downloads.failedCount == 1 }
+        XCTAssertLessThan(library.tracks.count, 12, "while the others still come in")
+        downloads.pause()
+        await downloads.finish()
     }
 
     func testWithoutYouTubeTheQueueWaitsForStashsServer() async throws {

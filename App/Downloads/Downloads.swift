@@ -67,7 +67,7 @@ final class Downloads {
     /// Since when a song has been asked for on Tidal in vain, and when Tidal last gave a sound: whether it is the song, or Stash's server.
     @ObservationIgnored private var inVainSince: [Int64: Date] = [:]
     @ObservationIgnored private var gaveAt = Date.distantPast
-    /// When a busy Tidal was to be asked again.
+    /// When a busy Tidal was to be asked again, or later: until when Stash was at work on other songs.
     @ObservationIgnored private var askAgainAt = Date.distantPast
     /// How long Stash's server is waited for, in seconds. Tests have less.
     @ObservationIgnored private let patience: TimeInterval
@@ -320,8 +320,12 @@ final class Downloads {
         active[n].progress = progress
     }
 
-    /// Word of the last bytes may come after the file itself.
-    private func came(_ part: Double, of id: Int64) { if active.first(where: { $0.id == id })?.step == .downloading { set(id, .downloading, part) } }
+    private func came(_ part: Double, of id: Int64) {
+        // Stash is at work: the time a long file takes is time in which a busy Tidal is waited for (see `busySince`).
+        if !isLate(askAgainAt) { askAgainAt = max(askAgainAt, Date()) }
+        // Word of the last bytes may come after the file itself.
+        if active.first(where: { $0.id == id })?.step == .downloading { set(id, .downloading, part) }
+    }
 
     private func download(_ item: Download, _ queue: DownloadQueue) async {
         let id = item.id, art = item.song.song.artURL
