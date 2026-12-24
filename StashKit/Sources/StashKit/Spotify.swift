@@ -29,7 +29,9 @@ public actor SpotifyClient: MusicService {
     private var access: (token: String, clientID: String, until: Date)?
     private var isSigningIn = false
     private var clientToken: String?
-    private var version: String?
+    private var version: (text: String, readAt: Date)?
+    /// Spotify has refused something since, as it does when the version is too old.
+    private var isVersionRefused = false
     /// Spotify's `sp_t` cookie: the id it ties a client token to.
     private(set) var device: String?
     /// Query hashes read from the live web player, once the ones below have gone stale.
@@ -92,7 +94,7 @@ public actor SpotifyClient: MusicService {
             }
             guard !renewed, response.statusCode == 401 || response.statusCode == 400 else { throw ServiceProblem.refused(response.statusCode) }
             renewed = true
-            (clientToken, version) = (nil, nil)
+            (clientToken, isVersionRefused) = (nil, true)
             // Unless another request has renewed it meanwhile.
             if response.statusCode == 401, self.access?.token == access.token { self.access = nil }
         }
@@ -165,8 +167,7 @@ public actor SpotifyClient: MusicService {
         r.httpBody = try JSONSerialization.data(withJSONObject: data)
         let (answer, response) = try await send(r)
         guard response.statusCode == 200 else {
-            // An old version is refused: it is read again next time.
-            version = nil
+            if response.statusCode == 400 { isVersionRefused = true }
             throw ServiceProblem.refused(response.statusCode)
         }
         guard let token = JSON(answer)?["granted_token"]?["token"]?.text else { throw ServiceProblem.unreadable }
@@ -184,11 +185,12 @@ public actor SpotifyClient: MusicService {
     }
 
     private func webPlayerVersion() async throws -> String {
-        if let version { return version }
+        // Also kept when it couldn't be read, so a sync doesn't fetch the page again for every request. Nor for every refusal: once a minute.
+        if let version, !isVersionRefused || now().timeIntervalSince(version.readAt) < 60 { return version.text }
         let found = (try? await page("https://open.spotify.com")).flatMap(Self.version)
-        // Also kept when it couldn't be read, so a sync doesn't fetch the page again for every request.
-        version = found ?? "1.2.87.311.g2db0c2c4"
-        return version!
+        let text = found ?? version?.text ?? "1.2.87.311.g2db0c2c4"
+        (version, isVersionRefused) = ((text, now()), false)
+        return text
     }
 
     /// Written plainly in the page, or inside its base64 `appServerConfig`.
