@@ -9,6 +9,8 @@ public struct Mix: Identifiable, Hashable, Sendable {
     public let songs: [Int64]
     /// When it was last made to the end; nil while that hasn't happened yet.
     public let refreshedAt: Date?
+    /// Taken off Home. The Library still lists it.
+    public let isHidden: Bool
 
     public var name: String { isDaily ? "Daily Discover" : form.shownName }
     public enum State: Sendable { case building, ready, empty }
@@ -51,13 +53,13 @@ extension LibraryStore {
 
     // MARK: The mixes
 
-    func mixes(hidden: Bool = false) throws -> [Mix] {
+    func mixes() throws -> [Mix] {
         var songs: [Int64: [Int64]] = [:]
         for (mix, song) in try db.query("SELECT m.mix_id, COALESCE(m.track_id, s.track_id, -m.song_id) FROM mix_songs m LEFT JOIN songs s ON s.id = m.song_id ORDER BY m.mix_id, m.position",
                                         [], { ($0.int(0), $0.int(1)) }) { songs[mix, default: []].append(song) }
-        return try db.query("SELECT id, is_daily, form, refreshed_at FROM mixes WHERE is_hidden = 0 OR ? ORDER BY is_daily DESC, id", [.int(hidden ? 1 : 0)]) { r in
+        return try db.query("SELECT id, is_daily, form, refreshed_at, is_hidden FROM mixes ORDER BY is_daily DESC, id") { r in
             Mix(id: r.int(0), isDaily: r.int(1) == 1, form: r.text(2).flatMap { try? JSONDecoder().decode(MixForm.self, from: Data($0.utf8)) } ?? MixForm(),
-                songs: (songs[r.int(0)] ?? []).unique { $0 }, refreshedAt: r.real(3).map(Date.init(timeIntervalSince1970:)))
+                songs: (songs[r.int(0)] ?? []).unique { $0 }, refreshedAt: r.real(3).map(Date.init(timeIntervalSince1970:)), isHidden: r.int(4) == 1)
         }
     }
 
@@ -69,7 +71,7 @@ extension LibraryStore {
     /// Other picks make it another mix: what was found for the ones before isn't what it asks for any more.
     func changeMix(_ mix: Int64, to form: MixForm) throws {
         try db.transaction {
-            let before = try mixes(hidden: true).first { $0.id == mix }?.form
+            let before = try mixes().first { $0.id == mix }?.form
             try db.run("UPDATE mixes SET form = ? WHERE id = ?", [.text(try Self.written(form)), .int(mix)])
             guard let before, before.key != form.key else { return }
             try db.run("DELETE FROM finds WHERE mix_id = ?", [.int(mix)])
@@ -79,7 +81,7 @@ extension LibraryStore {
     }
     private static func written(_ form: MixForm) throws -> String { String(decoding: try JSONEncoder().encode(form), as: UTF8.self) }
 
-    func hideMix(_ mix: Int64) throws { try db.run("UPDATE mixes SET is_hidden = 1 WHERE id = ?", [.int(mix)]) }
+    func setHidden(_ mix: Int64, _ isHidden: Bool) throws { try db.run("UPDATE mixes SET is_hidden = ? WHERE id = ?", [.int(isHidden ? 1 : 0), .int(mix)]) }
 
     /// Its new songs go too, unless the listener has made something of them or another mix has them.
     func deleteMix(_ mix: Int64) throws {

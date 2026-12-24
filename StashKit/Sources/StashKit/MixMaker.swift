@@ -26,11 +26,18 @@ public actor MixMaker {
         store = try LibraryStore(path: path)
         self.lastFm = lastFm; self.isOnline = isOnline; self.user = user; self.changed = changed; self.now = now; self.zone = zone
         pool = MixPool(lastFm: lastFm, musicBrainz: musicBrainz, now: now)
-        if try store.mixes(hidden: true).allSatisfy({ !$0.isDaily }) {
+        if try store.mixes().allSatisfy({ !$0.isDaily }) {
             var daily = MixForm()
             (daily.new, daily.length) = (1, 40)
             _ = try store.addMix(daily, isDaily: true, at: now())
         }
+    }
+
+    /// With what the app has: the library at [path], and what Last.fm said kept next to it.
+    public init(path: String, keys: LastFmKeys, send: @escaping Send, isOnline: @escaping @Sendable () async -> Bool, user: @escaping @Sendable () async -> String? = { nil },
+                changed: @escaping @Sendable () async -> Void = {}, now: @escaping @Sendable () -> Date = { Date() }) throws {
+        try self.init(path: path, lastFm: LastFm(keys, path: URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("lastfm.db").path, send: send, now: now),
+                      musicBrainz: MusicBrainz(send: send, now: now), isOnline: isOnline, user: user, changed: changed, now: now)
     }
 
     // MARK: What there is
@@ -50,7 +57,13 @@ public actor MixMaker {
         working[mix] = nil
         try store.deleteMix(mix)
     }
-    public func hide(_ mix: Int64) throws { try store.hideMix(mix) }
+    public func setHidden(_ mix: Int64, _ isHidden: Bool) throws { try store.setHidden(mix, isHidden) }
+
+    /// Leaves off what is being made: the listener has turned the mixes off.
+    public func stop() {
+        all?.cancel()
+        working.values.forEach { $0.cancel() }
+    }
 
     // MARK: When
 
@@ -58,15 +71,16 @@ public actor MixMaker {
     private var today: Int { day(of: now()) }
     private func day(of date: Date) -> Int { Int(((date.timeIntervalSince1970 + Double(zone.secondsFromGMT(for: date))) / 86_400).rounded(.down)) }
 
-    /// Refreshes the mixes that weren't yet today: each day opens with other songs. Called when Stash comes on the screen, and after a sync.
+    /// Refreshes the mixes that weren't yet today: each day opens with other songs. Called when Stash comes on the screen, and after a sync, which may have brought the first
+    /// songs Daily Discover can go by.
     public func catchUp() async {
         if let all { return await all.value }
-        let due = ((try? store.mixes()) ?? []).filter { $0.refreshedAt.map { day(of: $0) != today } ?? true }
+        let due = ((try? store.mixes()) ?? []).filter { mix in (mix.isDaily && mix.state == .empty) || mix.refreshedAt.map { day(of: $0) != today } ?? true }
         guard !due.isEmpty else { return }
         let task = Task {
             // The day's new order first, for all of them: that needs nobody's answer.
             for mix in due { await self.arrange(mix.id) }
-            for mix in due where !Task.isCancelled { await self.refresh(mix.id, byHand: false) }
+            for mix in due { if !Task.isCancelled { await self.refresh(mix.id, byHand: false) } }
             if !Task.isCancelled { await self.tagSongs() }
         }
         all = task
@@ -90,7 +104,7 @@ public actor MixMaker {
     }
 
     private func work(on id: Int64, byHand: Bool) async {
-        guard let mix = try? store.mixes(hidden: true).first(where: { $0.id == id }) else { return }
+        guard let mix = try? store.mixes().first(where: { $0.id == id }) else { return }
         // Asked for by hand it changes each time; by itself, once a day.
         let chance = byHand ? UInt64(bitPattern: Int64(now().timeIntervalSince1970 * 1000)) : UInt64(today)
         do {
@@ -319,8 +333,25 @@ public actor MixMaker {
 
     // MARK: For the mix builder
 
-    /// The listener's songs that are what [form] asks for, best first: `Track` ids.
-    public func fits(_ form: MixForm) async throws -> [Int64] {
+    /// The listener's songs that are what a mix asks for, best first: `Track` ids. And how two genres come together: in songs that are both, or in turns.
+    public struct Fit: Equatable, Sendable {
+        public enum Way: Sendable { case plain, both, turns }
+        public let songs: [Int64]
+        public let way: Way
+    }
+
+    /// Two genres are wanted in one song when the listener has at least eight of those. Nobody is asked.
+    public func fit(_ form: MixForm) async throws -> Fit {
+        guard form.genres.count == 2 else { return Fit(songs: try await fits(form), way: .plain) }
+        var form = form
+        form.isBlend = false
+        let both = try await fits(form)
+        if both.count >= 8 { return Fit(songs: both, way: .both) }
+        form.isBlend = true
+        return Fit(songs: try await fits(form), way: .turns)
+    }
+
+    func fits(_ form: MixForm) async throws -> [Int64] {
         MixPool.best(Self.fits(form, try store.owned(streaming: await isOnline()), try store.tags())) { $0.1 }.map(\.0.id)
     }
 

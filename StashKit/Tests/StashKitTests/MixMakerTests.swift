@@ -270,6 +270,33 @@ final class MixMakerTests: XCTestCase {
         XCTAssertEqual(Set(either), [dub.id, jazz.id])
     }
 
+    func testTwoGenresAreInOneSongWhereThereAreEnoughOfThose() async throws {
+        for n in 1...7 { try own("Both \(n)", "\(n)", ["dub": 1, "techno": 0.8]) }
+        try own("One", "1", ["dub": 1])
+        let maker = try maker(), few = try await maker.fit(form("dub", "techno", new: 0.5))
+        XCTAssertEqual(few.way, .turns)
+        XCTAssertEqual(few.songs.count, 8)
+        try own("Both 8", "8", ["dub": 1, "techno": 0.8])
+        let enough = try await maker.fit(form("dub", "techno", new: 0.5)), plain = try await maker.fit(form("dub", new: 0.5))
+        XCTAssertEqual(enough.way, .both)
+        XCTAssertEqual(enough.songs.count, 8)
+        XCTAssertEqual(plain.way, .plain)
+        XCTAssertEqual(plain.songs.count, 9)
+    }
+
+    func testTheFirstSongsMakeDailyDiscoverTheSameDay() async throws {
+        let maker = try maker()
+        await maker.catchUp()
+        try own("Low", "Words")
+        like("Low", "Codeine")
+        await maker.catchUp()
+        let mix = try await maker.mixes()[0]
+        XCTAssertEqual(mix.state, .ready)
+        try await maker.setHidden(mix.id, true)
+        let hidden = try await maker.mixes()[0]
+        XCTAssertTrue(hidden.isHidden)
+    }
+
     func testTheListenersSongsGetTheirTagsOnce() async throws {
         try own("Low", "Words")
         try own("Nobody", "Untagged")
