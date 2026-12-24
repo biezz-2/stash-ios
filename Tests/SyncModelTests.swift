@@ -118,16 +118,18 @@ final class SyncModelTests: XCTestCase {
         let m = try await reading("p")
         XCTAssertFalse(m.schedule.isOn)
         XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled, "the phone stays awake while it reads")
-        // Twice: leaving again soon after is no reason to wait.
-        for n in 1...2 {
-            m.cutOff()
-            await m.finish()
-            XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
-            XCTAssertNil(m.picked.first?.syncedAt)
-            await m.comeBack()
-            XCTAssertTrue(m.isSyncing && UIApplication.shared.isIdleTimerDisabled)
-            try await read(Array(repeating: "p", count: n + 1))
-        }
+        m.cutOff()
+        await m.finish()
+        XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
+        XCTAssertNil(m.picked.first?.syncedAt)
+        await m.comeBack()
+        XCTAssertTrue(m.isSyncing && UIApplication.shared.isIdleTimerDisabled)
+        try await read(["p", "p"])
+        // Again right away, before the one cut off has ended.
+        m.cutOff()
+        await m.comeBack()
+        XCTAssertTrue(m.isSyncing && UIApplication.shared.isIdleTimerDisabled)
+        try await read(["p", "p", "p"])
         await service.set(waits: false)
         await m.finish()
         XCTAssertEqual(m.picked.map(\.count), [1])

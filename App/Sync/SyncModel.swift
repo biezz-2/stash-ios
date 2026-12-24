@@ -83,6 +83,8 @@ final class SyncModel {
     /// Stash is on the screen again. Reading the songs of what was picked ends soon after Stash is left, so what has never been read is read
     /// now, whether Auto-sync is on or not.
     func comeBack(at now: Date = Date()) async {
+        // One that iOS cut off may still be ending: Stash stood still in between.
+        if task?.isCancelled == true { await finish() }
         await catchUp(at: now)
         await load()
         guard !isSyncing, !isHeld, now.timeIntervalSince(lastTry) > 600, hasUnread else { return }
