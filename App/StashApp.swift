@@ -150,14 +150,16 @@ enum DebugLaunch {
         })
     }
 
-    /// Downloads that ask nobody: four songs come in, one can't be found, and the rest stay partway.
+    /// Downloads that ask nobody: four songs come in, one can't be found, and the rest stay partway. Liked songs come in.
     static func downloads(_ library: Library, _ settings: DownloadSettings) -> Downloads? {
         // Every screenshot names its tab. None of them may look for the made-up songs on the real YouTube.
         guard UserDefaults.standard.string(forKey: "tab") != nil else { return nil }
         let comesIn = pretend != nil
-        return Downloads(library: library, settings: settings, sound: { song in
+        let downloads = Downloads(library: library, settings: settings, sound: { song in
+            // `-youtube busy`: YouTube asks to wait.
+            if UserDefaults.standard.string(forKey: "youtube") == "busy" { throw SoundProblem.busy }
             if song.song.id.hasSuffix("3") { throw SoundProblem.noMatch }
-            return SoundFile(url: URL(string: "https://stash.invalid/\(song.id)")!, length: nil)
+            return SoundFile(url: URL(string: "https://stash.invalid/\(song.song.id.hasPrefix("liked") ? 1 : song.id)")!, length: nil)
         }, fetch: { request, progress in
             await progress(0.4)
             if !comesIn || (Int(request.url!.lastPathComponent) ?? 9) > 5 { try await Task.sleep(for: .seconds(600)) }
@@ -168,6 +170,9 @@ enum DebugLaunch {
             try AVAudioFile(forWriting: file, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1]).write(from: silence)
             return file
         }, watchesNetwork: false)
+        // `-metered YES`: the phone is on mobile data.
+        if UserDefaults.standard.bool(forKey: "metered") { downloads.changed(to: .metered) }
+        return downloads
     }
 
     private static func pretendSync(_ sync: SyncModel) async {
@@ -175,6 +180,8 @@ enum DebugLaunch {
         sync.start()
         if how == "slow" { try? await Task.sleep(for: .seconds(1)) } else { await sync.finish() }
         if sync.picked.isEmpty { await sync.pick(sync.playlists(of: .spotify).filter { $0.kind == .playlist }.prefix(3).map(\.id), true) }
+        // `-likes YES`: Spotify's liked songs are kept too.
+        if UserDefaults.standard.bool(forKey: "likes") { await sync.pick(sync.playlists(of: .spotify).filter { $0.kind == .liked }.map(\.id), true) }
     }
 
     static func run(_ library: Library, _ player: Player, _ sync: SyncModel) async {

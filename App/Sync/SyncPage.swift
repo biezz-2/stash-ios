@@ -35,6 +35,8 @@ struct SyncPage: View {
                     }
                     .padding(.top, 14)
                 }
+                // Songs picked in Search wait or fail without an account too, and while a sync runs.
+                if connected.isEmpty || sync.isSyncing, downloads.hasAny { downloadsRow.padding(.top, 26) }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
