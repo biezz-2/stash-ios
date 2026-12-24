@@ -31,6 +31,8 @@ Later: sound (equalizer, crossfade, loudness, sleep timer, speed), Full art and 
 Sessions, the Stash account, more accounts and sources, translations, backup, the widget. In lyrics: picking lines to copy, words saved beside the song's file, looking through the whole
 library. In ListenBrainz: Weekly Jams.
 
+**Before Stash's Tidal asks every phone for a pass:** Android gets one by itself, or through a quick check on a page. The iPhone has neither yet, and would be left with YouTube.
+
 ### What a build is given
 
 Secrets of the repository, which `ci.yml` hands to the build. Without one, what needs it is left out; nothing else changes.
