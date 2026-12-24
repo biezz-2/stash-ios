@@ -87,8 +87,9 @@ shot dark-album-metered 6 -tab search -search 'marlow vane' -album YES -metered 
 shot dark-sync-first-waiting 5 -tab sync -metered YES
 shot dark-downloads-metered 5 -tab sync -page downloads -metered YES
 shot dark-downloads-youtube 5 -tab sync -page downloads -youtube busy
-shot dark-liked-service 14 -tab library -chip liked -accounts YES -connected YES -pretend YES -likes YES
-shot dark-home-liked 8 -tab home -accounts YES -connected YES -pretend YES
+shot dark-home-liked 12 -tab home -accounts YES -connected YES -pretend YES -likes YES
+# Liked on Spotify only: they came first in the queue at this start.
+shot dark-liked-service 12 -tab library -chip liked -accounts YES -connected YES -pretend YES
 xcrun simctl ui "$PHONE" appearance light
 shot light-after-restart 5 -tab library
 ls -l "$OUT"
