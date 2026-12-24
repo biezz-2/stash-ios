@@ -28,7 +28,7 @@ struct LibraryPage: View {
     @AppStorage("library.sort") private var sort = SongSort.recentlyAdded
     @State private var chip = UserDefaults.standard.string(forKey: "chip").flatMap(Chip.init) ?? .songs
     @State private var searching = false
-    @State private var query = ""
+    @State private var query = UserDefaults.standard.string(forKey: "query") ?? ""
     @State private var picking = false
     /// Nil until they've been worked out the first time.
     @State private var lists: Lists?
@@ -195,7 +195,7 @@ struct LibraryPage: View {
                 .stashList()
             }
         case .liked:
-            if lists.liked.isEmpty {
+            if lists.liked.isEmpty, !query.isEmpty { empty } else if lists.liked.isEmpty {
                 let isComing = sync.picked.contains { $0.kind == .liked }
                 nothing("No liked songs yet", isComing ? "Your liked songs show up here once they're downloaded." : "Songs you like show up here.")
             } else {
@@ -221,7 +221,7 @@ struct LibraryPage: View {
     }
 
     @ViewBuilder private func groups(_ groups: [SongGroup], none: LocalizedStringKey) -> some View {
-        if groups.isEmpty { nothing(none, "They come from the songs in your library.") } else {
+        if groups.isEmpty, !query.isEmpty { empty } else if groups.isEmpty { nothing(none, "They come from the songs in your library.") } else {
             List(groups) { group in Button { opened = group } label: { GroupRow(group: group) }.songRow() }.stashList()
         }
     }

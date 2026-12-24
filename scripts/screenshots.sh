@@ -50,6 +50,8 @@ shot dark-artists 5 -tab library -demo YES -chip artists
 shot dark-artist 5 -tab library -demo YES -chip artists -group 'Marlow Vane'
 shot dark-album 5 -tab library -demo YES -chip albums -group Switchboard
 shot dark-liked 5 -tab library -demo YES -chip liked
+shot dark-liked-nothing 5 -tab library -demo YES -chip liked -query zzz
+shot dark-artists-nothing 5 -tab library -demo YES -chip artists -query zzz
 shot dark-home 6 -tab home -demo YES
 shot dark-home-full 7 -tab home -demo YES -home full
 shot dark-search 5 -tab search
