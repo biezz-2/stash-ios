@@ -5,6 +5,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      pictures:
+        description: Photograph the screens too (twenty minutes more)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -51,10 +56,10 @@ jobs:
           grep -E "error:|Executed|TEST|crash" tests.log | grep -v ProcessSuspension | tail -60
           exit ${failed:-0}
       - name: Screenshots
-        if: always() && steps.build.outcome == 'success'
+        if: always() && steps.build.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.pictures)
         run: bash scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/Stash.app shots
       - uses: actions/upload-artifact@v4
-        if: always() && steps.build.outcome == 'success'
+        if: always() && steps.build.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.pictures)
         with:
           name: screenshots
           path: shots
