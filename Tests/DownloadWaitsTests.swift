@@ -204,19 +204,20 @@ final class DownloadWaitsTests: XCTestCase {
 
     func testWhileStashsServerIsAwaySongsComeFromYouTube() async throws {
         await pretend.fail(.find, forGood: URLError(.cannotFindHost))
-        let downloads = downloads()
+        let downloads = downloads(patience: 3)
         try await pick(["a", "b"], downloads)
         XCTAssertEqual(here, ["Song a": "AAC", "Song b": "AAC"], "\(reasons(downloads))")
         var asked = await pretend.count(.find, "a")
         XCTAssertGreaterThan(asked, 1, "not at the first hiccup")
 
-        // It has been away for a while now: the next song asks it once.
+        // It has been away for a while now, and is left alone.
         try await pick(["c"], downloads)
         XCTAssertEqual(here["Song c"], "AAC")
         asked = await pretend.count(.find, "c")
-        XCTAssertEqual(asked, 1)
-        // And it is asked, so songs are lossless again as soon as it is back.
+        XCTAssertEqual(asked, 0)
+        // But not for good, so songs are lossless again once it is back.
         await pretend.fail(.find, forGood: nil)
+        try await Task.sleep(for: .seconds(3.2))
         try await pick(["d"], downloads)
         XCTAssertEqual(here["Song d"], "FLAC")
         XCTAssertEqual(downloads.failedCount, 0)
@@ -268,29 +269,69 @@ final class DownloadWaitsTests: XCTestCase {
         try await pick(["b"], downloads)
         XCTAssertTrue(downloads.held?.hasPrefix("Waiting for Tidal · Trying again at ") == true, "\(downloads.held ?? "")")
         XCTAssertEqual(library.message, "\(downloads.held ?? ""). See Downloads in the Sync tab.")
-        var asked = await pretend.count(.youtube)
+        let asked = await pretend.count(.youtube)
         XCTAssertEqual(asked, 0, "not at the first busy answer")
         try await wait(for: "both to come in") { library.tracks.count == 2 }
         await downloads.finish()
         XCTAssertEqual(here, ["Song a": "AAC", "Song b": "AAC"])
         XCTAssertNil(downloads.hold)
 
-        // From then on each song asks once, and is lossless again as soon as Tidal has time.
+        // It is left alone for as long as it asked for, and songs are lossless again once it has time.
+        await pretend.fail(.find, forGood: nil)
         try await pick(["c"], downloads)
         XCTAssertEqual(here["Song c"], "AAC")
-        asked = await pretend.count(.find, "c")
-        XCTAssertEqual(asked, 1)
-        await pretend.fail(.find, forGood: nil)
+        try await Task.sleep(for: .seconds(5.2))
         try await pick(["d"], downloads)
         XCTAssertEqual(here["Song d"], "FLAC")
     }
 
-    func testATidalThatSaysItIsBusyForLongIsNotWaitedFor() async throws {
+    /// Stash's server says so when it is paused, or has given all it gives in a day: then every phone hears it, for every song it has.
+    func testATidalThatSaysItIsBusyForLongIsLeftAlone() async throws {
         await pretend.fail(.find, forGood: TidalProblem.busy(seconds: 600))
         let downloads = downloads()
-        try await pick(["a", "b", "c", "d"], downloads)
-        XCTAssertEqual(here, ["Song a": "AAC", "Song b": "AAC", "Song c": "AAC", "Song d": "AAC"])
+        try await pick((1...100).map { "s\($0)" }, downloads)
+        XCTAssertEqual(library.tracks.count, 100)
+        XCTAssertEqual(Set(here.values), ["AAC"])
         XCTAssertNil(downloads.hold)
+        let asked = await pretend.count(.find)
+        XCTAssertLessThanOrEqual(asked, 3, "those under way when it said so")
+    }
+
+    func testOneSongAsksABusyTidalFirstWhenItsTimeIsOver() async throws {
+        await pretend.fail(.find, forGood: TidalProblem.busy(seconds: 6))
+        let downloads = downloads(patience: 4)
+        try await pick(["a"], downloads)
+        try await pick(["b", "c", "d", "e"], downloads)
+        var asked = await pretend.count(.find)
+        XCTAssertEqual(asked, 1, "its time isn't over")
+        try await Task.sleep(for: .seconds(6.2))
+        try await pick(["f", "g", "h", "i"], downloads)
+        asked = await pretend.count(.find)
+        XCTAssertEqual(asked, 2, "the others heard it from the first")
+        XCTAssertEqual(Set(here.values), ["AAC"])
+        XCTAssertEqual(library.tracks.count, 9)
+        // An answer about the one song is an answer too.
+        await pretend.fail(.find, forGood: nil)
+        await pretend.lack("j")
+        try await Task.sleep(for: .seconds(6.2))
+        try await pick(["j", "k", "l", "m"], downloads)
+        XCTAssertEqual(["j", "k", "l", "m"].map { here["Song " + $0] }, ["AAC", "FLAC", "FLAC", "FLAC"])
+        XCTAssertNil(downloads.hold)
+    }
+
+    /// The same for a phone that left the app, or its Wi-Fi: Stash asked nobody meanwhile.
+    func testAPauseIsNoWaitingForTidal() async throws {
+        await pretend.fail(.find, "a", [TidalProblem.busy(seconds: 1), TidalProblem.busy(seconds: 1)])
+        let downloads = downloads(patience: 6)
+        try await pick(["a"], downloads)
+        XCTAssertTrue(isWaitingForTidal(downloads))
+        downloads.pause()
+        try await Task.sleep(for: .seconds(9))
+        downloads.resume()
+        await downloads.finish()
+        XCTAssertTrue(isWaitingForTidal(downloads), "it was busy for a moment, twice")
+        try await wait(for: "it to come in") { library.tracks.count == 1 }
+        XCTAssertEqual(here, ["Song a": "FLAC"])
     }
 
     /// Always too busy for one song only: that one doesn't hold up the others for good.

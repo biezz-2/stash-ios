@@ -60,11 +60,15 @@ final class Downloads {
     @ObservationIgnored private var leftTidal: [Int64: DownloadChoice] = [:]
     /// Where Tidal said a song's sound is, while its download isn't done: asked again, it would count the song again.
     @ObservationIgnored private var given: [Int64: (sound: TidalSound, listed: Int, choice: DownloadChoice, at: Date)] = [:]
-    /// Stash's server gave nothing for a while: until then each song asks it once, and comes from YouTube when it still doesn't.
-    @ObservationIgnored private var tidalOutUntil = Date.distantPast
+    /// Stash's server is out: too busy to be waited for, or not to be reached. Until then songs that may come from YouTube don't ask it, and
+    /// after that one of them asks first (see `isTidalOut`). Nil while it answers.
+    @ObservationIgnored private var tidalOutUntil: Date?
+    @ObservationIgnored private var asksFirst: Int64?
     /// Since when a song has been asked for on Tidal in vain, and when Tidal last gave a sound: whether it is the song, or Stash's server.
     @ObservationIgnored private var inVainSince: [Int64: Date] = [:]
     @ObservationIgnored private var gaveAt = Date.distantPast
+    /// When a busy Tidal was to be asked again.
+    @ObservationIgnored private var askAgainAt = Date.distantPast
     /// How long Stash's server is waited for, in seconds. Tests have less.
     @ObservationIgnored private let patience: TimeInterval
     /// The songs that YouTube didn't give are asked for again after that.
@@ -342,7 +346,8 @@ final class Downloads {
     /// Tidal doesn't have the song and YouTube may stand in.
     private func made(_ item: Download, _ cover: Task<Data?, Never>) async throws -> Track {
         let id = item.id, song = item.song.song, choice = settings.asked, files = library.musicFiles
-        if let source = settings.source, choice.quality != .youtube, Date() >= youtubeUntil, leftTidal[id] != choice {
+        if let source = settings.source, choice.quality != .youtube, Date() >= youtubeUntil, leftTidal[id] != choice, try await !isTidalOut(for: id, choice) {
+            defer { if asksFirst == id { asksFirst = nil } }
             do {
                 let (came, listed) = try await fromTidal(item, source, choice)
                 defer { came.remove() }
@@ -351,7 +356,14 @@ final class Downloads {
             } catch let error where choice.youtubeFallback && leavesYouTube(error, id) {
                 Self.note("song \(id) not from Tidal (\(Journal.words(error))): YouTube instead")
                 // Before a sound is given, only these two answers are about the one song.
-                if [TidalProblem.miss, .refused].contains(error as? TidalProblem) || !isMatching(id) { leftTidal[id] = choice } else { tidalOutUntil = Date().addingTimeInterval(patience) }
+                if [TidalProblem.miss, .refused].contains(error as? TidalProblem) || !isMatching(id) {
+                    leftTidal[id] = choice
+                    if asksFirst == id { tidalOutUntil = nil }
+                } else {
+                    // As long as Stash's server asked for.
+                    let wait = if case TidalProblem.busy(let seconds) = error { Double(max(seconds, 5)) } else { patience }
+                    tidalOutUntil = max(tidalOutUntil ?? .distantPast, Date().addingTimeInterval(wait))
+                }
                 set(id, .matching)
             }
         }
@@ -382,7 +394,7 @@ final class Downloads {
             }
             settings.heard(await source.allowance(false))
             given[id] = (sound, listed, choice, Date())
-            tidalOutUntil = .distantPast
+            (tidalOutUntil, asksFirst) = (nil, nil)
             inVainSince[id] = nil
             gaveAt = Date()
         }
@@ -447,18 +459,44 @@ final class Downloads {
     private func leavesYouTube(_ error: any Error, _ id: Int64) -> Bool {
         if Task.isCancelled || error is CancellationError || error is DatabaseError || Self.isFull(error) { return false }
         if [.notConnectedToInternet, .cancelled].contains((error as? URLError)?.code) { return false }
+        // Out, or it was until just now: there is no waiting for it all over again.
+        let isOut = tidalOutUntil.map { !isLate($0) } ?? false
         switch error {
         case TidalProblem.spent(_): return false
-        case TidalProblem.busy(let seconds):
-            let now = Date()
-            return now < tidalOutUntil || now.addingTimeInterval(Double(seconds)) > (inVainSince[id] ?? now).addingTimeInterval(patience)
-        case is URLError, is ServiceProblem: return breaks[id, default: 0] >= 3 || Date() < tidalOutUntil
+        case TidalProblem.busy(let seconds): return isOut || Date().addingTimeInterval(Double(seconds)) > busySince(id).addingTimeInterval(patience)
+        case is URLError, is ServiceProblem: return isOut || breaks[id, default: 0] >= 3
         default: return true
         }
     }
 
+    /// Whether Tidal is asked more than a minute after it was to be asked again: the app was left meanwhile, had no Wi-Fi or was paused.
+    private func isLate(_ due: Date) -> Bool { Date() > due.addingTimeInterval(patience / 4) }
+
+    /// Since when Tidal has been too busy for this song. Time in which Stash wasn't asking doesn't count: the wait starts afresh then, for
+    /// every song.
+    private func busySince(_ id: Int64) -> Date {
+        if isLate(askAgainAt) { inVainSince = [:] }
+        return inVainSince[id] ?? Date()
+    }
+
+    /// Whether this song leaves Stash's server alone, because that is out and YouTube may stand in. When the time is over one song asks first,
+    /// and the others wait for what it hears.
+    private func isTidalOut(for id: Int64, _ choice: DownloadChoice) async throws -> Bool {
+        guard choice.youtubeFallback else { return false }
+        while let until = tidalOutUntil, until <= Date() {
+            // The whole queue waits now, and this song with it.
+            if hold != nil { throw CancellationError() }
+            if asksFirst == nil {
+                asksFirst = id
+                return false
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return tidalOutUntil != nil
+    }
+
     /// Whether every song has to come from YouTube now.
-    private var onlyYouTube: Bool { settings.asked.quality == .youtube || Date() < youtubeUntil || Date() < tidalOutUntil }
+    private var onlyYouTube: Bool { settings.asked.quality == .youtube || Date() < max(youtubeUntil, tidalOutUntil ?? .distantPast) }
 
     /// Holds the queue until then, when it starts again by itself. What is under way still comes in: Tidal has already counted it.
     private func wait(_ reason: Hold, until: Date) {
@@ -486,6 +524,7 @@ final class Downloads {
         func waitForTidal(_ seconds: Double) async {
             await queue.release(id)
             let until = Date().addingTimeInterval(seconds)
+            askAgainAt = max(askAgainAt, until)
             wait(.busy(until: until), until: until)
         }
         if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return await queue.release(id) }
@@ -503,7 +542,7 @@ final class Downloads {
             // YouTube is left alone now: only songs that Tidal may have are worth a look.
             if onlyYouTube { wait(.youtube(until: asideUntil), until: asideUntil) } else { await queue.passOver(Array(leftTidal.keys)) }
         case TidalProblem.busy(let seconds):
-            let since = inVainSince[id] ?? Date()
+            let since = busySince(id)
             inVainSince[id] = since
             // Others had theirs long after that: it is this song, and they don't go on waiting for it.
             if gaveAt.timeIntervalSince(since) > patience { return await fail("Tidal didn't give a file for this song") }
