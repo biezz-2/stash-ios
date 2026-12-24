@@ -1,6 +1,19 @@
 # Stash for iPhone
 
-A native Swift port of [Stash for Android](https://github.com/rawnaldclark/Stash). There is no release yet.
+A native Swift port of [Stash for Android](https://github.com/rawnaldclark/Stash): search for music, bring your Spotify and YouTube Music playlists along, download the songs and play them offline.
+
+**Status: beta.** What works and what isn't there yet is on the [Releases](https://github.com/rawnaldclark/stash-ios/releases) page.
+
+## Install
+
+You need an iPhone with iOS 17 or newer. Stash isn't in the App Store: you put it on your iPhone yourself, signed with your own Apple ID.
+
+- **With a PC or Mac:** download the `.ipa` from the newest release and install it with [Sideloadly](https://sideloadly.io). The steps are in the release's notes.
+- **If you already use AltStore Classic or SideStore:** add this source there: `https://raw.githubusercontent.com/rawnaldclark/stash-ios/main/source.json`
+
+With a free Apple ID, Stash stops opening after 7 days. Install it again with the same Apple ID, without deleting it first, or refresh it in AltStore or SideStore, and your music stays.
+
+## Build it yourself
 
 On a Mac: `brew install xcodegen && xcodegen generate && open Stash.xcodeproj`. What is done, and what comes next: [docs/PLAN.md](docs/PLAN.md).
 
