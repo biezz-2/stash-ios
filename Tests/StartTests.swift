@@ -29,7 +29,8 @@ final class StartTests: XCTestCase {
     }
 
     func testSettingsAreReadFromTheirFileWhenIOSDoesntTellThem() throws {
-        let key = "startTestsOnly", file = URL.temporaryDirectory.appending(path: UUID().uuidString + ".plist")
+        // Another one each time: what has been registered stays for as long as the tests run.
+        let key = "startTestsOnly" + UUID().uuidString, file = URL.temporaryDirectory.appending(path: UUID().uuidString + ".plist")
         defaults.fallBack(on: file)
         XCTAssertNil(defaults.object(forKey: key))
         try PropertyListSerialization.data(fromPropertyList: [key: 7], format: .binary, options: 0).write(to: file)
