@@ -370,8 +370,7 @@ final class DownloadWaitsTests: XCTestCase {
         downloads.resume()
         try await wait(for: "it to be under way") { downloads.active.first?.progress == 0.5 }
         downloads.changed(to: .metered)
-        await downloads.finish()
-        XCTAssertEqual(downloads.hold, .wifi)
+        try await wait(for: "it to stop, not to go on over mobile data") { downloads.hold == .wifi && !downloads.isRunning }
 
         await pretend.set(waits: false)
         downloads.resume()
@@ -386,8 +385,7 @@ final class DownloadWaitsTests: XCTestCase {
         try await wait(for: "it to come over mobile data") { downloads.active.first?.progress == 0.5 }
         downloads.changed(to: .free)
         downloads.changed(to: .metered)
-        await downloads.finish()
-        XCTAssertEqual(downloads.hold, .wifi)
+        try await wait(for: "it to stop again") { downloads.hold == .wifi && !downloads.isRunning }
         XCTAssertEqual(library.tracks.count, 1)
     }
 }
