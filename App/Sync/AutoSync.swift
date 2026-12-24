@@ -9,10 +9,6 @@ import SwiftUI
 enum AutoSync {
     static let id = name(in: Bundle.main.infoDictionary ?? [:])
 
-    /// The task's name as this copy of Stash permits it. AltStore and SideStore put their own app id in it when they install Stash, and iOS
-    /// refuses any other.
-    static func name(in info: [String: Any]) -> String { (info["BGTaskSchedulerPermittedIdentifiers"] as? [String])?.first ?? "app.stashfm.ios.sync" }
-
     /// Must happen before the app has finished launching.
     static func register(_ sync: SyncModel, _ downloads: Downloads) {
         let isPermitted = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
@@ -38,6 +34,10 @@ enum AutoSync {
         }
         if !isPermitted { Journal.shared.note("sync", "iOS won't wake Stash for it: \(id) isn't permitted") }
     }
+
+    /// The task's name as this copy of Stash permits it. AltStore and SideStore put their own app id in it when they install Stash, and iOS
+    /// refuses any other.
+    static func name(in info: [String: Any]) -> String { (info["BGTaskSchedulerPermittedIdentifiers"] as? [String])?.first ?? "app.stashfm.ios.sync" }
 
     static func plan(_ schedule: SyncSchedule) {
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)

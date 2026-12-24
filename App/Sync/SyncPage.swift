@@ -335,6 +335,11 @@ struct SyncPage: View {
     }
 }
 
+extension Accounts {
+    /// The services to show: an expired sign-in still has its playlists.
+    var connected: [Service] { Service.allCases.filter { ![.signedOut, .connecting].contains(state($0)) } }
+}
+
 extension Service {
     var brand: ARGB { self == .spotify ? Palette.spotify : Palette.youtube }
 }
