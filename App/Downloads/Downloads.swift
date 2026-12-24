@@ -219,7 +219,13 @@ final class Downloads {
         return (try? await queue.standing(of: videos)) ?? [:]
     }
 
-    func retry(_ id: Int64? = nil) { change { try await $0.retry(id) } }
+    func retry(_ id: Int64? = nil) {
+        askTidalAgain()
+        change { try await $0.retry(id) }
+    }
+
+    /// Stash's server may be back before its time is over, and has room for each network by itself: one song asks it now (see `isTidalOut`).
+    private func askTidalAgain() { tidalOutUntil = tidalOutUntil.map { min($0, Date()) } }
 
     /// Forgets what went wrong with a song before, or with all of them. One that is off the queue comes back only when the listener asks for
     /// it, here or in Search: then it starts afresh.
@@ -273,6 +279,7 @@ final class Downloads {
     func changed(to now: Reach) {
         guard now != reach else { return }
         reach = now
+        askTidalAgain()
         // Mobile data was for the time away from Wi-Fi, not for the next time too.
         if now == .free { anyNetwork = false }
         if let blocked { if run != nil, waitingCount > 0 { stop(for: blocked) } } else if hold == .wifi || hold == .connection { resumeAfterWait() }
@@ -385,12 +392,16 @@ final class Downloads {
         return try await files.keep(.m4a(file), as: song, cover: await cover.value)
     }
 
+    /// Whether Tidal has just said where the song's sound is, so that there is nothing to ask.
+    private func hasSound(_ id: Int64, _ choice: DownloadChoice) -> Bool { given[id].map { $0.choice == choice && $0.at.timeIntervalSinceNow > -300 } ?? false }
+
     /// The song's sound from Stash's Tidal, downloaded, and how long Tidal says the song is (ms).
     private func fromTidal(_ item: Download, _ source: Lossless, _ choice: DownloadChoice) async throws -> (Came, listed: Int) {
         let id = item.id, song = item.song.song
         let sound: TidalSound, listed: Int
-        // Used once more only: the address may be what is wrong.
-        if let kept = given.removeValue(forKey: id), kept.choice == choice, kept.at.timeIntervalSinceNow > -300 {
+        if hasSound(id, choice), let kept = given[id] {
+            // Used once more only: the address may be what is wrong.
+            given[id] = nil
             (sound, listed) = (kept.sound, kept.listed)
         } else {
             guard let match = try await source.find(song) else { throw TidalProblem.miss }
@@ -489,7 +500,7 @@ final class Downloads {
     /// Whether this song leaves Stash's server alone, because that is out and YouTube may stand in. When the time is over one song asks first,
     /// and the others wait for what it hears.
     private func isTidalOut(for id: Int64, _ choice: DownloadChoice) async throws -> Bool {
-        guard choice.youtubeFallback else { return false }
+        guard choice.youtubeFallback, !hasSound(id, choice) else { return false }
         while let until = tidalOutUntil, until <= Date() {
             // The whole queue waits now, and this song with it.
             if hold != nil { throw CancellationError() }
@@ -538,7 +549,9 @@ final class Downloads {
         Self.note("song \(id) didn't come in: \(Journal.words(error))")
         let isFull = Self.isFull(error)
         switch error {
-        case SoundProblem.noMatch: await fail("Not found on YouTube Music")
+        case SoundProblem.noMatch:
+            let isUnasked = tidalOutUntil != nil && leftTidal[id] == nil && settings.asked.quality != .youtube
+            await fail(isUnasked ? "Not found on YouTube Music, and Tidal was busy. Try again later." : "Not found on YouTube Music")
         case SoundProblem.refused(let why): await fail(why.isEmpty ? "YouTube didn't give a file for this song" : "YouTube won't play this song: \(why)")
         case SoundProblem.botCheck, SoundProblem.busy:
             // The others go on: Tidal may have them, and YouTube asks this of some songs only.

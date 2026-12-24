@@ -364,6 +364,48 @@ final class DownloadWaitsTests: XCTestCase {
         await downloads.finish()
     }
 
+    func testWhatTidalGaveIsStillUsedWhileItIsOut() async throws {
+        await pretend.fail(.find, "c", [TidalProblem.busy(seconds: 600)])
+        await pretend.set(waits: true)
+        let downloads = downloads()
+        downloads.pick(songs(["a", "b", "c"]))
+        try await wait(for: "all to be under way") { downloads.active.filter { $0.progress == 0.5 }.count == 3 }
+        downloads.pause()
+        await downloads.finish()
+        await pretend.set(waits: false)
+        downloads.resume()
+        await downloads.finish()
+        XCTAssertEqual(here, ["Song a": "FLAC", "Song b": "FLAC", "Song c": "AAC"])
+        let counted = await pretend.count(.sound)
+        XCTAssertEqual(counted, 2)
+    }
+
+    /// The server may be back long before the time it gave is over.
+    func testASongTriedAgainByHandAsksATidalThatWasOut() async throws {
+        await pretend.fail(.find, "a", [TidalProblem.busy(seconds: 600)])
+        await pretend.fail(.youtube, "b", [SoundProblem.noMatch, SoundProblem.noMatch])
+        let downloads = downloads()
+        try await pick(["a"], downloads)
+        try await pick(["b"], downloads)
+        XCTAssertEqual(here, ["Song a": "AAC"])
+        XCTAssertEqual(reasons(downloads), ["Not found on YouTube Music, and Tidal was busy. Try again later."])
+        downloads.retry()
+        try await wait(for: "it to come in") { library.tracks.count == 2 }
+        XCTAssertEqual(here["Song b"], "FLAC")
+    }
+
+    /// The server's hour is for a network that has used up its share, not for the phone.
+    func testOnAnotherNetworkTidalIsAskedAgain() async throws {
+        await pretend.fail(.find, "a", [TidalProblem.busy(seconds: 3600)])
+        let downloads = downloads()
+        try await pick(["a"], downloads)
+        XCTAssertEqual(here, ["Song a": "AAC"])
+        downloads.changed(to: .none)
+        downloads.changed(to: .free)
+        try await pick(["b", "c"], downloads)
+        XCTAssertEqual(here, ["Song a": "AAC", "Song b": "FLAC", "Song c": "FLAC"])
+    }
+
     func testWithoutYouTubeTheQueueWaitsForStashsServer() async throws {
         await pretend.fail(.find, forGood: URLError(.cannotConnectToHost))
         // One that Stash's server has trouble with even when it is back.
