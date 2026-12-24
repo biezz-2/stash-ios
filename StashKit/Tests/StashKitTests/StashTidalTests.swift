@@ -135,8 +135,8 @@ final class StashTidalTests: XCTestCase {
          "quota":{"used":5,"limit":300,"resetsAt":1700050000,"label":"Tidal plays"}}
         """)
 
-    private func tidal() -> StashTidal {
-        StashTidal(config: URL(string: "https://stash.example/c/config.json")!, key: key, install: install, agent: "Stash/0.1.0 (iPhone)",
+    private func tidal(install: (@Sendable () -> String)? = nil) -> StashTidal {
+        StashTidal(config: URL(string: "https://stash.example/c/config.json")!, key: key, install: install ?? { [install = self.install] in install }, agent: "Stash/0.1.0 (iPhone)",
                    tools: .init(send: { [stash] in try await stash.answer($0) }, verify: verify, now: { [clock] in clock.now }, kept: { [kept] in kept.data }, keep: { [kept] in kept.keep($0) }))
     }
 
@@ -150,6 +150,20 @@ final class StashTidalTests: XCTestCase {
 
     private func query(_ r: URLRequest?) -> [String: String] {
         Dictionary(uniqueKeysWithValues: (URLComponents(url: r!.url!, resolvingAgainstBaseURL: true)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+    }
+
+    /// Before the first unlock after a restart of the phone its own id can't be read. It is counted under that one as soon as it can be.
+    func testAnInstallIdThatIsReadLaterIsUsedFromThenOn() async throws {
+        await serve()
+        await stash.set("quota", .init(body: #"{"used":5,"limit":300,"resetsAt":1700050000}"#))
+        let read = Kept()
+        let tidal = tidal(install: { read.data.map { String(decoding: $0, as: UTF8.self) } ?? "a-spare-one" })
+        for id in ["a-spare-one", install] {
+            if id == install { read.keep(Data(id.utf8)) }
+            try await tidal.askAllowance()
+            let asked = await stash.last("quota")
+            XCTAssertEqual(asked?.value(forHTTPHeaderField: "X-Stash-Install"), id)
+        }
     }
 
     func testASongsSoundIsAskedForSignedAndCounted() async throws {
