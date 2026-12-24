@@ -36,7 +36,7 @@ final class Downloads {
     private(set) var changes = 0
 
     @ObservationIgnored private let library: Library
-    @ObservationIgnored private let queue: DownloadQueue?
+    @ObservationIgnored private var queue: DownloadQueue?
     @ObservationIgnored private let sound: Sound
     @ObservationIgnored private let fetch: Fetch
     @ObservationIgnored private let defaults: UserDefaults
@@ -61,11 +61,10 @@ final class Downloads {
         self.library = library
         self.defaults = defaults
         self.settings = settings ?? DownloadSettings(source: nil, defaults: defaults)
-        queue = try? DownloadQueue(path: library.folder.appending(path: "library.db").path(percentEncoded: false))
         let youtube = YouTubeSound(send: Self.youTube)
         self.sound = sound ?? { try await youtube.file(of: youtube.video(of: $0)) }
         self.fetch = fetch ?? { try await Fetcher.shared.fetch($0, progress: $1) }
-        if defaults.bool(forKey: "downloadsPaused") { hold = .paused }
+        open()
         guard watchesNetwork else { return }
         Task { [weak self] in
             for await path in NWPathMonitor() {
@@ -73,6 +72,13 @@ final class Downloads {
                 self.changed(to: path.status != .satisfied ? .none : path.isExpensive ? .metered : .free)
             }
         }
+    }
+
+    /// Opens the queue, and again when that didn't work before: see `StashApp.openAgain`.
+    func open() {
+        guard queue == nil else { return }
+        queue = try? DownloadQueue(path: library.folder.appending(path: "library.db").path(percentEncoded: false))
+        if defaults.bool(forKey: "downloadsPaused") { hold = .paused }
     }
 
     /// To YouTube and to Stash's Tidal, each answer noted in the log. What Tidal's addresses hold stays out of it.

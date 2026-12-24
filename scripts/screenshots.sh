@@ -81,4 +81,12 @@ shot light-search-album 7 -tab search -search 'marlow vane' -album YES
 shot light-sync-expired 5 -tab sync -accounts YES
 shot light-sync-choose 5 -tab sync -accounts YES -choose spotify
 shot light-after-restart 5 -tab library
+# A start that can't read its files, as before the first unlock of a phone that was turned off. The same start has them once it is shown again.
+DB="$DATA/Library/Application Support/Stash/library.db"
+chmod 000 "$DB"
+shot light-locked 3 -tab library
+xcrun simctl launch "$PHONE" com.apple.Preferences > /dev/null; sleep 2
+chmod 644 "$DB"
+xcrun simctl launch "$PHONE" $ID > /dev/null; sleep 4
+xcrun simctl io "$PHONE" screenshot "$OUT/light-unlocked.png" 2> /dev/null
 ls -l "$OUT"

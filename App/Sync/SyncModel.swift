@@ -25,7 +25,8 @@ final class SyncModel {
         }
     }
 
-    @ObservationIgnored private let syncer: Syncer?
+    @ObservationIgnored private var syncer: Syncer?
+    @ObservationIgnored private let folder: URL
     @ObservationIgnored private let accounts: Accounts
     @ObservationIgnored private let client: (Service) -> (any MusicService)?
     @ObservationIgnored private let defaults: UserDefaults
@@ -40,14 +41,33 @@ final class SyncModel {
 
     init(folder: URL, accounts: Accounts, defaults: UserDefaults = .standard, client: ((Service) -> (any MusicService)?)? = nil,
          isOnWifi: @escaping () async -> Bool = { await AutoSync.isOnWifi() }) {
+        self.folder = folder
         self.accounts = accounts
         self.defaults = defaults
         self.isOnWifi = isOnWifi
-        schedule = defaults.data(forKey: "schedule").flatMap { try? JSONDecoder().decode(SyncSchedule.self, from: $0) } ?? SyncSchedule()
+        schedule = Self.schedule(in: defaults)
         self.client = client ?? { accounts.client($0) }
-        syncer = try? Syncer(path: folder.appending(path: "library.db").path(percentEncoded: false))
+        syncer = Self.syncer(in: folder)
         lastSync = defaults.object(forKey: "lastSync") as? Date
     }
+
+    private static func schedule(in defaults: UserDefaults) -> SyncSchedule {
+        defaults.data(forKey: "schedule").flatMap { try? JSONDecoder().decode(SyncSchedule.self, from: $0) } ?? SyncSchedule()
+    }
+    private static func syncer(in folder: URL) -> Syncer? { try? Syncer(path: folder.appending(path: "library.db").path(percentEncoded: false)) }
+
+    /// Opens the library and reads the schedule when that didn't work before: see `StashApp.openAgain`.
+    func open() {
+        guard syncer == nil, let opened = Self.syncer(in: folder) else { return }
+        syncer = opened
+        schedule = Self.schedule(in: defaults)
+        lastSync = defaults.object(forKey: "lastSync") as? Date
+        trouble = nil
+        Task { await load() }
+    }
+
+    /// Asks iOS for the next Auto-sync. What was asked before stands while the schedule can't be read.
+    func plan() { if syncer != nil { AutoSync.plan(schedule) } }
 
     var isSyncing: Bool { phase != nil }
     var picked: [Playlist] { playlists.filter(\.isOn) }

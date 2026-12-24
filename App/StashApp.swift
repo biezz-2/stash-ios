@@ -13,6 +13,10 @@ struct StashApp: App {
     @State private var downloadSettings: DownloadSettings
     @State private var search: Search
     @Environment(\.scenePhase) private var scene
+    /// iOS can start Stash before the phone is unlocked for the first time after a restart: ahead of time, or because downloads have come in.
+    /// Nothing Stash keeps can be read then, and the listener is later shown that same start. So each time Stash comes on the screen or
+    /// leaves it, and when iOS wakes it for a sync, what couldn't be opened is opened. What is open stays as it is.
+    private let openAgain: @MainActor () -> Void
 
     init() {
         let library = Library()
@@ -21,11 +25,12 @@ struct StashApp: App {
         let ended = Crashes.shared.isOnScreen ? "; the last time it ended while it was on the screen" : ""
         Journal.shared.note("app", "started: \(Diagnostics.version) (\(Diagnostics.build)), \(Diagnostics.model), iOS \(ProcessInfo.processInfo.operatingSystemVersionString)\(ended)")
         MXMetricManager.shared.add(Crashes.shared)
-        _player = State(initialValue: Player(library: library))
+        let player = Player(library: library)
+        _player = State(initialValue: player)
         #if DEBUG
-        let accounts = DebugLaunch.accounts() ?? Accounts(), client = DebugLaunch.client()
+        let accounts = DebugLaunch.accounts() ?? Accounts(isFresh: library.isNew), client = DebugLaunch.client()
         #else
-        let accounts = Accounts(), client: ((Service) -> (any MusicService)?)? = nil
+        let accounts = Accounts(isFresh: library.isNew), client: ((Service) -> (any MusicService)?)? = nil
         #endif
         _accounts = State(initialValue: accounts)
         let sync = SyncModel(folder: library.folder, accounts: accounts, client: client)
@@ -39,14 +44,29 @@ struct StashApp: App {
         #endif
         _downloadSettings = State(initialValue: downloadSettings)
         #if DEBUG
-        _search = State(initialValue: Search(catalog: DebugLaunch.catalog() ?? .youTube(send: Downloads.youTube)))
+        let search = Search(catalog: DebugLaunch.catalog() ?? .youTube(send: Downloads.youTube))
         #else
-        _search = State(initialValue: Search(catalog: .youTube(send: Downloads.youTube)))
+        let search = Search(catalog: .youTube(send: Downloads.youTube))
         #endif
+        _search = State(initialValue: search)
         _downloads = State(initialValue: downloads)
         sync.onChange = { downloads.start() }
         downloads.onArrival = { Task { await sync.load() } }
-        AutoSync.register(sync, downloads)
+        openAgain = {
+            let isBack = library.open()
+            // The settings couldn't be read then either: they are asked for afresh.
+            if isBack { UserDefaults.standard.synchronize() }
+            accounts.open()
+            sync.open()
+            downloads.open()
+            guard isBack else { return }
+            Journal.shared.open(in: library.folder.appending(path: "log"))
+            Journal.shared.note("app", "the library couldn't be opened at the start, and is open now")
+            downloadSettings.read()
+            search.read()
+            player.restore()
+        }
+        AutoSync.register(sync, downloads, openAgain: openAgain)
     }
 
     var body: some Scene {
@@ -62,6 +82,7 @@ struct StashApp: App {
                 .environment(downloadSettings)
                 .environment(search)
                 .onChange(of: scene, initial: true) { _, now in
+                    openAgain()
                     Crashes.shared.isOnScreen = now == .active
                     if now != .inactive { Journal.shared.note("app", now == .active ? "on the screen" : "in the background") }
                     switch now {
@@ -69,7 +90,7 @@ struct StashApp: App {
                         downloads.start()
                         Task { await sync.catchUp() }
                     // Asked again each time: iOS forgets a request once it has been used.
-                    case .background: AutoSync.plan(sync.schedule)
+                    case .background: sync.plan()
                     default: break
                     }
                 }
@@ -99,7 +120,7 @@ enum DebugLaunch {
             func save(_ data: Data, as name: String) {}
             func remove(_ name: String) {}
         }
-        return Accounts(store: Pretend()) { _, _ in AccountProfile(id: "demo", name: "Demo") }
+        return Accounts(store: Pretend(), isFresh: false) { service, _ in PretendService(service: service, isSlow: false) }
     }
 
     /// `-pretend YES`: a made-up library behind both accounts. `-pretend slow` stays in the middle of a sync, `-pretend waits` before one.

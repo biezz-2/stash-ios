@@ -23,7 +23,7 @@ final class DiagnosticsTests: XCTestCase {
 
     func testTheReportSaysHowThingsStandAndNamesNobody() async throws {
         let library = Library(folder: folder), settings = DownloadSettings(source: nil, defaults: defaults)
-        let accounts = Accounts(store: SignedIn(), defaults: defaults) { _, _ in AccountProfile(id: "ada-id", name: "Ada Lovelace") }
+        let accounts = Accounts(store: SignedIn(), isFresh: false) { _, _ in throw ServiceProblem.unreadable }
         let journal = Journal(), crashes = Crashes(folder: folder.appending(path: "crashes"))
         journal.open(in: folder.appending(path: "log"))
         for n in 1...300 { journal.note("app", "line \(n)") }

@@ -22,10 +22,13 @@ extension Lossless {
               let key = info["StashConfigKey"] as? String, !key.isEmpty else { return nil }
         // In the Keychain, which outlives the app: taking Stash off the phone and putting it back gives no new allowance.
         let store = Keychain(service: "app.stashfm.ios.stash")
-        let install = store.read("install").map { String(decoding: $0, as: UTF8.self) } ?? StashTidal.newInstall()
-        try? store.save(Data(install.utf8), as: "install")
+        var install = StashTidal.newInstall()
+        // A new one is only kept where there is none, not where the one that's there can't be read yet.
+        do {
+            if let kept = try store.read("install") { install = String(decoding: kept, as: UTF8.self) } else { try store.save(Data(install.utf8), as: "install") }
+        } catch {}
         let version = info["CFBundleShortVersionString"] as? String ?? "0"
-        let tools = StashTidal.Tools(send: send, verify: verify, kept: { store.read("config") }, keep: { data in _ = try? store.save(data, as: "config") })
+        let tools = StashTidal.Tools(send: send, verify: verify, kept: { try? store.read("config") }, keep: { data in _ = try? store.save(data, as: "config") })
         let tidal = StashTidal(config: address, key: key, install: install, agent: "Stash/\(version) (iPhone)", tools: tools)
         return Lossless(find: { try await tidal.find($0) }, sound: { try await tidal.sound(of: $0, $1) }, pieces: { url in
             let (data, response) = try await send(URLRequest(url: url, timeoutInterval: 20))
@@ -57,10 +60,17 @@ final class DownloadSettings {
     init(source: Lossless?, defaults: UserDefaults = .standard) {
         self.source = source
         self.defaults = defaults
+        choice = Self.kept(in: defaults)
+    }
+
+    /// Reads the choices again: see `StashApp.openAgain`.
+    func read() { choice = Self.kept(in: defaults) }
+
+    private static func kept(in defaults: UserDefaults) -> DownloadChoice {
         var choice = DownloadChoice()
         if let quality = defaults.string(forKey: "downloadQuality").flatMap(DownloadChoice.Quality.init) { choice.quality = quality }
-        for (key, part) in Self.switches where defaults.object(forKey: key) != nil { choice[keyPath: part] = defaults.bool(forKey: key) }
-        self.choice = choice
+        for (key, part) in switches where defaults.object(forKey: key) != nil { choice[keyPath: part] = defaults.bool(forKey: key) }
+        return choice
     }
 
     private static let switches: [(String, WritableKeyPath<DownloadChoice, Bool>)] =
