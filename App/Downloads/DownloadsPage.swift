@@ -46,7 +46,7 @@ struct DownloadsPage: View {
             switch downloads.hold {
             case nil: if downloads.isRunning { wide("Pause", "pause.fill") { downloads.pause() } } else { wide("Resume downloads", "play.fill") { downloads.resume() } }
             case .paused, .full: wide("Resume downloads", "play.fill") { downloads.resume() }
-            case .wifi, .busy: wide("Download now", "arrow.down") { downloads.resume() }
+            case .wifi, .busy, .youtube: wide("Download now", "arrow.down") { downloads.resume() }
             case .spent: if downloads.mayUseYouTube { wide("Use YouTube until then", "arrow.down") { downloads.useYouTube() } }
             case .connection: EmptyView()
             }

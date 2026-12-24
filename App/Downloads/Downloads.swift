@@ -19,6 +19,8 @@ final class Downloads {
         case paused, wifi, connection, full, busy(until: Date)
         /// Today's Tidal allowance is used up, and there is more then.
         case spent(until: Date)
+        /// Only songs that YouTube has to give are left, and it asked to wait.
+        case youtube(until: Date)
     }
     enum Reach { case none, metered, free }
 
@@ -51,6 +53,15 @@ final class Downloads {
     @ObservationIgnored private var startAgain = false
     /// How often each song's download has broken off, in this run of the app.
     @ObservationIgnored private var breaks: [Int64: Int] = [:]
+    /// Songs that Tidal couldn't give in the quality asked for then: they come from YouTube, and Tidal isn't asked, and doesn't count
+    /// them, again.
+    @ObservationIgnored private var leftTidal: [Int64: DownloadChoice] = [:]
+    /// Where Tidal said a song's sound is, while its download isn't done: asked again, it would count the song again.
+    @ObservationIgnored private var given: [Int64: (sound: TidalSound, listed: Int, choice: DownloadChoice, at: Date)] = [:]
+    /// Stash's server gave nothing for a while: until then each song asks it once, and comes from YouTube when it still doesn't.
+    @ObservationIgnored private var tidalOutUntil = Date.distantPast
+    /// The songs that YouTube didn't give are asked for again after that.
+    @ObservationIgnored private var asideUntil = Date.distantPast
     @ObservationIgnored private var reach = Reach.free
     /// "Download now": this run may use mobile data.
     @ObservationIgnored private var anyNetwork = false
@@ -105,7 +116,7 @@ final class Downloads {
     func start() {
         guard hold != .paused else { return refresh() }
         guard run == nil else { startAgain = true; return }
-        // A wait for YouTube or Tidal ends by itself; the others are looked at afresh.
+        // A wait for Tidal ends by itself; the others are looked at afresh: what YouTube doesn't give, Tidal may.
         switch hold {
         case .busy(let until), .spent(let until): if until > Date() { return refresh() }
         default: break
@@ -121,7 +132,7 @@ final class Downloads {
                 background = .invalid
             }
             background = UIApplication.shared.beginBackgroundTask { giveBack() }
-            await queue?.lookAgain()
+            await queue?.lookAgain(all: Date() >= asideUntil)
             await load()
             if waitingCount > 0 { hold = blocked }
             Self.note("\(waitingCount) waiting, \(failedCount) failed\(hold.map { ", held: \($0)" } ?? "")")
@@ -131,6 +142,7 @@ final class Downloads {
                 }
             }
             await load()
+            if hold == nil, waitingCount > 0, await queue?.hasAside == true, !startAgain, !Task.isCancelled { wait(.youtube(until: asideUntil), until: asideUntil) }
             if doneNow > 0 || waitingCount > 0 { Self.note("\(doneNow) came in, \(waitingCount) waiting\(hold.map { ", held: \($0)" } ?? "")") }
             onArrival()
             run = nil
@@ -148,6 +160,7 @@ final class Downloads {
     func resume() {
         defaults.set(false, forKey: "downloadsPaused")
         anyNetwork = hold != .paused || anyNetwork
+        asideUntil = .distantPast
         hold = nil
         startAgain = true
         if run == nil { start() }
@@ -168,8 +181,18 @@ final class Downloads {
     /// Takes a song off the queue, until its playlist is picked again.
     func cancel(_ id: Int64) { change({ try await $0.cancel(id) }) { self.works[id]?.cancel() } }
     func cancelAll() { change({ try await $0.cancelAll() }) { for work in self.works.values { work.cancel() } } }
-    /// Wants these songs from Search on this phone: they wait with the rest.
-    func pick(_ songs: [RemoteTrack]) { if !songs.isEmpty { change { try await $0.pick(songs) } } }
+    /// Wants these songs from Search on this phone: they wait with the rest. When none of them can come in now, the listener is told why.
+    func pick(_ songs: [RemoteTrack]) {
+        guard !songs.isEmpty else { return }
+        change({ try await $0.pick(songs) }) {
+            let why: Hold? = switch self.hold {
+            case .paused, .busy, .spent: self.hold
+            default: self.blocked
+            }
+            guard let why else { return }
+            self.library.message = "\(Self.line(why)). \(why == .wifi ? "To download now, open" : "See") Downloads in the Sync tab."
+        }
+    }
 
     /// Where songs from Search stand, by their video.
     func standing(of videos: [String]) async -> [String: Standing] {
@@ -178,7 +201,7 @@ final class Downloads {
     }
 
     func retry(_ id: Int64? = nil) {
-        if let id { breaks[id] = nil } else { breaks = [:] }
+        if let id { (breaks[id], leftTidal[id]) = (nil, nil) } else { (breaks, leftTidal) = ([:], [:]) }
         change { try await $0.retry(id) }
     }
 
@@ -282,6 +305,7 @@ final class Downloads {
             do {
                 try Task.checkCancellation()
                 if let added = try await queue.finish(id, with: track) {
+                    (given[id], leftTidal[id]) = (nil, nil)
                     library.arrived(added)
                     Self.note("song \(id) came in, \(added.format)")
                     doneNow += 1
@@ -298,14 +322,16 @@ final class Downloads {
     /// Tidal doesn't have the song and YouTube may stand in.
     private func made(_ item: Download, _ cover: Task<Data?, Never>) async throws -> Track {
         let id = item.id, song = item.song.song, choice = settings.asked, files = library.musicFiles
-        if let source = settings.source, choice.quality != .youtube, Date() >= youtubeUntil {
+        if let source = settings.source, choice.quality != .youtube, Date() >= youtubeUntil, leftTidal[id] != choice {
             do {
                 let (came, listed) = try await fromTidal(item, source, choice)
                 defer { came.remove() }
                 set(id, .saving)
                 return try await files.keep(came, as: song, cover: await cover.value, listed: listed)
-            } catch let error where choice.youtubeFallback && Self.leavesYouTube(error) {
+            } catch let error where choice.youtubeFallback && leavesYouTube(error, id) {
                 Self.note("song \(id) not from Tidal (\(Journal.words(error))): YouTube instead")
+                // Before a sound is given, only these two answers are about the one song.
+                if [TidalProblem.miss, .refused].contains(error as? TidalProblem) || !isMatching(id) { leftTidal[id] = choice } else { tidalOutUntil = Date().addingTimeInterval(300) }
                 set(id, .matching)
             }
         }
@@ -323,15 +349,22 @@ final class Downloads {
     /// The song's sound from Stash's Tidal, downloaded, and how long Tidal says the song is (ms).
     private func fromTidal(_ item: Download, _ source: Lossless, _ choice: DownloadChoice) async throws -> (Came, listed: Int) {
         let id = item.id, song = item.song.song
-        guard let match = try await source.find(song) else { throw TidalProblem.miss }
-        let sound: TidalSound
-        do { sound = try await source.sound(match.id, choice) } catch {
+        let sound: TidalSound, listed: Int
+        // Used once more only: the address may be what is wrong.
+        if let kept = given.removeValue(forKey: id), kept.choice == choice, kept.at.timeIntervalSinceNow > -300 {
+            (sound, listed) = (kept.sound, kept.listed)
+        } else {
+            guard let match = try await source.find(song) else { throw TidalProblem.miss }
+            listed = match.song.durationMs > 0 ? match.song.durationMs : song.durationMs
+            do { sound = try await source.sound(match.id, choice) } catch {
+                settings.heard(await source.allowance(false))
+                throw error
+            }
             settings.heard(await source.allowance(false))
-            throw error
+            given[id] = (sound, listed, choice, Date())
+            tidalOutUntil = .distantPast
         }
-        settings.heard(await source.allowance(false))
         set(id, .downloading, 0)
-        let listed = match.song.durationMs > 0 ? match.song.durationMs : song.durationMs
         if sound.inPieces {
             let plan = try Dash.plan(try await source.pieces(sound.url), from: sound.url)
             let files = try await fetchAll([plan.first] + plan.pieces, id)
@@ -384,19 +417,26 @@ final class Downloads {
         return (error as? CocoaError)?.code == .fileWriteOutOfSpace || (cocoa.domain == NSPOSIXErrorDomain && cocoa.code == Int(ENOSPC))
     }
 
-    /// Whether what went wrong with Tidal leaves YouTube to try: not the network, the phone, or a wait that Tidal asks for.
-    private static func leavesYouTube(_ error: any Error) -> Bool {
-        if Task.isCancelled || error is CancellationError || error is URLError || error is ServiceProblem || error is DatabaseError || isFull(error) { return false }
+    private func isMatching(_ id: Int64) -> Bool { active.first { $0.id == id }?.step == .matching }
+
+    /// Whether what went wrong with Tidal leaves YouTube to try: not the phone, or a wait that Tidal asks for. When the connection breaks
+    /// off or Stash's server is in trouble, only on the last try: a short break still ends in what was asked for.
+    private func leavesYouTube(_ error: any Error, _ id: Int64) -> Bool {
+        if Task.isCancelled || error is CancellationError || error is DatabaseError || Self.isFull(error) { return false }
+        if [.notConnectedToInternet, .cancelled].contains((error as? URLError)?.code) { return false }
         switch error {
         case TidalProblem.busy(_), TidalProblem.spent(_): return false
+        case is URLError, is ServiceProblem: return breaks[id, default: 0] >= 3 || Date() < tidalOutUntil
         default: return true
         }
     }
 
-    /// Holds the queue until then, when it starts again by itself. [stopping]: what is under way too.
-    private func wait(_ reason: Hold, until: Date, stopping: Bool) {
-        if stopping { stop(for: reason) } else if hold == nil {
-            // Songs that Tidal has already counted come in.
+    /// Whether every song has to come from YouTube now.
+    private var onlyYouTube: Bool { settings.asked.quality == .youtube || Date() < youtubeUntil || Date() < tidalOutUntil }
+
+    /// Holds the queue until then, when it starts again by itself. What is under way still comes in: Tidal has already counted it.
+    private func wait(_ reason: Hold, until: Date) {
+        if hold == nil {
             hold = reason
             startAgain = false
         }
@@ -421,17 +461,21 @@ final class Downloads {
         switch error {
         case SoundProblem.noMatch: await fail("Not found on YouTube Music")
         case SoundProblem.refused(let why): await fail(why.isEmpty ? "YouTube didn't give a file for this song" : "YouTube won't play this song: \(why)")
-        case SoundProblem.busy:
-            await queue.release(id)
-            let until = Date().addingTimeInterval(300)
-            wait(.busy(until: until), until: until, stopping: true)
+        case SoundProblem.botCheck, SoundProblem.busy:
+            // The others go on: Tidal may have them, and YouTube asks this of some songs only.
+            let isRefused = error as? SoundProblem == .botCheck
+            if await queue.setAside(id, refused: isRefused) >= 3 { return await fail("YouTube asked us to wait. Try again later.") }
+            if asideUntil <= Date() { asideUntil = Date().addingTimeInterval(300) }
+            if isRefused { return }
+            // YouTube is left alone now: only songs that Tidal may have are worth a look.
+            if onlyYouTube { wait(.youtube(until: asideUntil), until: asideUntil) } else { await queue.passOver(Array(leftTidal.keys)) }
         case TidalProblem.busy(let seconds):
             await queue.release(id)
             let until = Date().addingTimeInterval(Double(max(seconds, 5)))
-            wait(.busy(until: until), until: until, stopping: false)
+            wait(.busy(until: until), until: until)
         case TidalProblem.spent(let until):
             await queue.release(id)
-            wait(.spent(until: until), until: until, stopping: false)
+            wait(.spent(until: until), until: until)
         case TidalProblem.miss, is OnlyASample: await fail("Not found on Tidal in that quality")
         case TidalProblem.off, is StashConfig.Problem: await fail("Tidal downloads aren't available right now")
         case TidalProblem.refused, is DashProblem, is NotFlac: await fail("Tidal didn't give a file for this song")
@@ -449,10 +493,12 @@ final class Downloads {
                 return stop(for: .connection)
             }
             breaks[id, default: 0] += 1
-            if breaks[id]! < 4 {
-                try? await Task.sleep(for: .seconds(2 * breaks[id]!))
+            let tries = breaks[id]!, choice = settings.asked, isTidalAlone = choice.quality != .youtube && !choice.youtubeFallback
+            // Where YouTube stands in for Tidal, it gets as many tries.
+            if tries < (choice.quality == .youtube || isTidalAlone ? 4 : 7) {
+                try? await Task.sleep(for: .seconds(2 * min(tries, 3)))
                 await queue.release(id)
-            } else { await fail("The download kept breaking off") }
+            } else { await fail(isTidalAlone && isMatching(id) ? "Tidal downloads aren't available right now" : "The download kept breaking off") }
         default: await fail("The file that came in couldn't be read")
         }
     }
@@ -466,7 +512,7 @@ final class Downloads {
 }
 
 extension Downloads {
-    private var holdLine: String? {
+    private static func line(_ hold: Hold) -> String {
         switch hold {
         case .paused: "Paused"
         case .wifi: "Waiting for Wi-Fi"
@@ -474,9 +520,17 @@ extension Downloads {
         case .full: "Paused: your phone is out of space"
         case .busy(let until): "Trying again at \(until.formatted(date: .omitted, time: .shortened))"
         case .spent(let until): "Today's Tidal allowance is used up until \(until.formatted(date: .omitted, time: .shortened))"
-        case nil: nil
+        case .youtube(let until): "YouTube asked us to wait · Trying again at \(until.formatted(date: .omitted, time: .shortened))"
         }
     }
+
+    private var holdLine: String? { hold.map(Self.line) }
+
+    /// What the songs wait for, while none is being downloaded.
+    var held: String? { active.isEmpty ? holdLine : nil }
+
+    /// Whether the Downloads page has anything on it.
+    var hasAny: Bool { waitingCount > 0 || !ended.isEmpty }
 
     /// Those waiting, without the ones being downloaded.
     var queued: Int { max(0, waitingCount - active.count) }
