@@ -28,7 +28,7 @@ struct LastFmCard: View {
                     SettingsToggleRow("Love on Last.fm too", "Songs you heart in Stash from now on", $scrobbling.lovesToo)
                     if scrobbling.lovesToo { LovesLine() }
                     SettingsToggleRow("Only scrobble the first artist", "Collabs count toward the main artist.", $scrobbling.firstArtistOnly)
-                    WaitingRow(count: scrobbling.waitingForLastFm, isSending: scrobbling.isSendingToLastFm, said: scrobbling.said) { await scrobbling.sendNow() }
+                    UnsentRow(count: scrobbling.waitingForLastFm, isSending: scrobbling.isSendingToLastFm, said: scrobbling.said) { await scrobbling.sendNow() }
                 }
             }
         }
@@ -93,7 +93,7 @@ struct ListenBrainzCard: View {
             if isConnected {
                 VStack(alignment: .leading, spacing: 0) {
                     SettingsToggleRow("Show what you're playing now", "", $scrobbling.showsNow)
-                    WaitingRow(count: scrobbling.waitingForListenBrainz, isSending: scrobbling.isSendingToListenBrainz, said: nil) { await scrobbling.sendToListenBrainzNow() }
+                    UnsentRow(count: scrobbling.waitingForListenBrainz, isSending: scrobbling.isSendingToListenBrainz, said: nil) { await scrobbling.sendToListenBrainzNow() }
                 }
             }
         }
@@ -189,7 +189,7 @@ private struct DisconnectButton: View {
 }
 
 /// What waits to be sent, with "Send now". Nothing waiting is how it should be, and needs no row.
-private struct WaitingRow: View {
+private struct UnsentRow: View {
     let count: Int
     let isSending: Bool
     let said: String?
