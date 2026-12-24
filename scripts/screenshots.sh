@@ -25,6 +25,8 @@ shot() { # <name> <seconds to wait> <launch arguments...>
 }
 
 xcrun simctl ui "$PHONE" appearance dark
+shot dark-first 4 -tab home
+shot dark-second 4 -tab home
 shot dark-accounts-nameless 5 -tab settings -page accounts -accounts YES -nameless YES
 shot dark-signin-spotify 15 -tab settings -page accounts -signin spotify
 shot dark-signin-youtube 15 -tab settings -page accounts -signin youtubeMusic
