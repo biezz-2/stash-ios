@@ -54,8 +54,7 @@ struct StashApp: App {
         downloads.onArrival = { Task { await sync.load() } }
         openAgain = {
             let isBack = library.open()
-            // The settings couldn't be read then either: they are asked for afresh.
-            if isBack { UserDefaults.standard.synchronize() }
+            if isBack { UserDefaults.standard.fallBack(on: UserDefaults.file) }
             accounts.open()
             sync.open()
             downloads.open()
@@ -104,6 +103,15 @@ struct StashApp: App {
             try? await Task.sleep(for: .seconds(15))
         }
     }
+}
+
+extension UserDefaults {
+    /// Where iOS keeps this app's settings.
+    static var file: URL { .libraryDirectory.appending(path: "Preferences/\(Bundle.main.bundleIdentifier ?? "").plist") }
+
+    /// Takes from [file] what isn't known here, without writing anything. An app that was started before the first unlock can go on being told
+    /// that it has no settings, for as long as it runs.
+    func fallBack(on file: URL) { if let kept = NSDictionary(contentsOf: file) as? [String: Any] { register(defaults: kept) } }
 }
 
 #if DEBUG
