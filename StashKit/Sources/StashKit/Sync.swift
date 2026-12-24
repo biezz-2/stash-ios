@@ -5,11 +5,18 @@ import FoundationNetworking
 
 /// A library on a service Stash can sync.
 public protocol MusicService: Sendable {
+    /// Whether the service has taken the sign-in, even if it couldn't say whose it is.
+    var isSignedIn: Bool { get async }
     func profile() async throws -> AccountProfile
     func playlists() async throws -> Remote<RemotePlaylist>
     func mixes() async throws -> Remote<RemotePlaylist>
     func likedSongs() async throws -> Remote<RemoteTrack>
     func tracks(of playlist: String) async throws -> Remote<RemoteTrack>
+}
+
+extension MusicService {
+    /// Most say so only by answering.
+    public var isSignedIn: Bool { get async { false } }
 }
 
 /// What a sync did with one service.

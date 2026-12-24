@@ -27,13 +27,16 @@ public actor SpotifyClient: MusicService {
     private let now: @Sendable () -> Date
 
     private var access: (token: String, clientID: String, until: Date)?
+    private var isSigningIn = false
     private var clientToken: String?
     private var version: String?
     /// Spotify's `sp_t` cookie: the id it ties a client token to.
     private(set) var device: String?
     /// Query hashes read from the live web player, once the ones below have gone stale.
     private var hashes: [String: String]?
-    private var hashesRead = Date.distantPast
+    private var isReadingHashes = false
+    /// They aren't read again before then.
+    private var hashesAgain = Date.distantPast
 
     public init(cookie: String, send: @escaping Send, now: @escaping @Sendable () -> Date = { Date() }) {
         self.cookie = cookie
@@ -56,6 +59,9 @@ public actor SpotifyClient: MusicService {
         }
     }
 
+    /// Spotify has given this sign-in a token.
+    public var isSignedIn: Bool { access != nil }
+
     /// Whose account this is. Throws `signedOut` when Spotify doesn't take the sign-in.
     public func profile() async throws -> AccountProfile {
         let answer = try await query(.profileAttributes)
@@ -74,9 +80,10 @@ public actor SpotifyClient: MusicService {
             let hash = hashes?[operation.rawValue] ?? operation.hash
             let (data, response) = try await send(try await request(operation, variables, hash, access.token, client: access.clientID))
             let missing = String(decoding: data, as: UTF8.self).range(of: "PersistedQueryNotFound", options: .caseInsensitive) != nil
-            if missing, !rehashed, try await readHashes(), hashes?[operation.rawValue] != nil, hashes?[operation.rawValue] != hash {
+            if missing, !rehashed {
                 rehashed = true
-                continue
+                try await readHashes()
+                if let new = hashes?[operation.rawValue], new != hash { continue }
             }
             if missing { throw ServiceProblem.unreadable }
             if (200..<300).contains(response.statusCode) {
@@ -85,8 +92,9 @@ public actor SpotifyClient: MusicService {
             }
             guard !renewed, response.statusCode == 401 || response.statusCode == 400 else { throw ServiceProblem.refused(response.statusCode) }
             renewed = true
-            clientToken = nil
-            if response.statusCode == 401 { self.access = nil }
+            (clientToken, version) = (nil, nil)
+            // Unless another request has renewed it meanwhile.
+            if response.statusCode == 401, self.access?.token == access.token { self.access = nil }
         }
     }
 
@@ -100,8 +108,12 @@ public actor SpotifyClient: MusicService {
     }
 
     private func signIn() async throws -> (token: String, clientID: String, until: Date) {
+        // A sync and the Accounts page can ask at once: the second waits for what the first gets, as Spotify turns away too many sign-ins.
+        while isSigningIn { try await Task.sleep(for: .milliseconds(50)) }
         if let access, access.until > now().addingTimeInterval(300) { return access }
-        let code = SpotifyCode.make(at: Int64(try await serverTime().timeIntervalSince1970))
+        isSigningIn = true
+        defer { isSigningIn = false }
+        let clock = try await serverTime(), code = SpotifyCode.make(at: Int64(clock.timeIntervalSince1970))
         var r = Self.get("https://open.spotify.com/api/token?reason=transport&productType=web-player&totp=\(code)&totpServer=\(code)&totpVer=\(SpotifyCode.version)")
         r.setValue("sp_dc=\(cookie)", forHTTPHeaderField: "Cookie")
         r.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -116,7 +128,8 @@ public actor SpotifyClient: MusicService {
         if answer.isAnonymous == true { throw ServiceProblem.signedOut }
         guard let token = answer.accessToken, !token.isEmpty, let client = answer.clientId, !client.isEmpty,
               let until = answer.accessTokenExpirationTimestampMs else { throw ServiceProblem.unreadable }
-        let new = (token, client, Date(timeIntervalSince1970: until / 1000))
+        // By the phone's own clock: on one that is ahead the token would look over at once, and each request would sign in again.
+        let new = (token, client, now().addingTimeInterval(until / 1000 - clock.timeIntervalSince1970))
         access = new
         return new
     }
@@ -151,7 +164,11 @@ public actor SpotifyClient: MusicService {
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         r.httpBody = try JSONSerialization.data(withJSONObject: data)
         let (answer, response) = try await send(r)
-        guard response.statusCode == 200 else { throw ServiceProblem.refused(response.statusCode) }
+        guard response.statusCode == 200 else {
+            // An old version is refused: it is read again next time.
+            version = nil
+            throw ServiceProblem.refused(response.statusCode)
+        }
         guard let token = JSON(answer)?["granted_token"]?["token"]?.text else { throw ServiceProblem.unreadable }
         clientToken = token
         return token
@@ -183,13 +200,16 @@ public actor SpotifyClient: MusicService {
         return String(decoding: data, as: UTF8.self).firstMatch(plain)
     }
 
-    /// Reads every query's hash from the live player: several MB, so at most once in ten minutes.
-    private func readHashes() async throws -> Bool {
-        guard now().timeIntervalSince(hashesRead) > 600 else { return false }
-        hashesRead = now()
-        guard let script = try await page("https://open.spotify.com").firstMatch("src=\"(https://[^\"]*/web-player/web-player\\.[a-f0-9]+\\.js)\"") else { return false }
+    /// Reads every query's hash from the live player: several MB, so at most once in ten minutes, or in one when it didn't work.
+    private func readHashes() async throws {
+        while isReadingHashes { try await Task.sleep(for: .milliseconds(50)) }
+        guard now() >= hashesAgain else { return }
+        isReadingHashes = true
+        defer { isReadingHashes = false }
+        hashesAgain = now().addingTimeInterval(60)
+        guard let script = try await page("https://open.spotify.com").firstMatch("src=\"(https://[^\"]*/web-player/web-player\\.[a-f0-9]+\\.js)\"") else { return }
         hashes = Self.hashes(in: try await page(script))
-        return true
+        hashesAgain = now().addingTimeInterval(600)
     }
 
     static func hashes(in script: String) -> [String: String] {
