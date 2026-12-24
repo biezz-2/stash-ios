@@ -88,6 +88,17 @@ final class LosslessDownloadsTests: XCTestCase {
                         allowance: { _ in await tidal.allowance })
     }
 
+    /// Counted under its own id as soon as that can be read, and never under one that takes its place.
+    func testTheInstallIdIsTheOneThatWasKept() {
+        let store = MemoryStore()
+        XCTAssertEqual(Lossless.install(in: store, new: "first"), "first")
+        XCTAssertEqual(Lossless.install(in: store, new: "second"), "first")
+        store.broken = true
+        XCTAssertEqual(Lossless.install(in: store, new: "second"), "second")
+        store.broken = false
+        XCTAssertEqual(Lossless.install(in: store, new: "second"), "first")
+    }
+
     private struct Songs: MusicService {
         let ids: [String]
         func profile() -> AccountProfile { AccountProfile(id: "a", name: "A") }

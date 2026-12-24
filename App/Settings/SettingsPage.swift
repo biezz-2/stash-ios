@@ -167,8 +167,9 @@ struct AccountsPage: View {
         switch accounts.state(service) {
         case .signedOut: ("Not connected", Color(palette.textSecondary))
         case .connecting: ("Connecting...", Color(palette.textSecondary))
-        case .connected(let who): ("Connected as \(who.name)", Color(Palette.success))
-        case .expired(let who): ("Session expired for \(who.name). Reconnect to keep syncing.", Color(Palette.warning))
+        // Without a name while Spotify hasn't said whose it is.
+        case .connected(let who): (who.name.isEmpty ? "Connected" : "Connected as \(who.name)", Color(Palette.success))
+        case .expired(let who): ("Session expired\(who.name.isEmpty ? "" : " for \(who.name)"). Reconnect to keep syncing.", Color(Palette.warning))
         }
     }
 

@@ -121,21 +121,37 @@ final class YouTubeSoundTests: XCTestCase {
         var asked = await youtube.asked
         XCTAssertEqual(asked, ["IOS_PRODUCER"])
 
-        // Every app asks whether it's a bot: YouTube is left alone for four minutes.
-        for app in ["IOS_PRODUCER", "VISIONOS", "ANDROID_VR", "IOS"] { await youtube.set(app, Self.refused("LOGIN_REQUIRED", "Sign in to confirm you're not a bot")) }
-        let clock = Clock(), sound = sound(now: { clock.date })
-        await youtube.clear()
-        for wait in [0.0, 200] {
-            clock.date += wait
-            do { _ = try await sound.file(of: "dQw4w9WgXcQ"); XCTFail() } catch { XCTAssertEqual(error as? SoundProblem, .busy) }
+        // Every app asks whether it's a bot: that is about this song, and the next one may play. After three in a row YouTube is left
+        // alone for four minutes.
+        func setBotChecks() async {
+            for app in ["IOS_PRODUCER", "VISIONOS", "ANDROID_VR", "IOS"] { await youtube.set(app, Self.refused("LOGIN_REQUIRED", "Sign in to confirm you're not a bot")) }
         }
+        let clock = Clock(), sound = sound(now: { clock.date })
+        func ask(_ expected: SoundProblem) async {
+            do { _ = try await sound.file(of: "dQw4w9WgXcQ"); XCTFail() } catch { XCTAssertEqual(error as? SoundProblem, expected) }
+        }
+        await youtube.clear()
+        await setBotChecks()
+        await ask(.botCheck)
+        await ask(.botCheck)
+        await youtube.set("IOS_PRODUCER", Self.playable("https://v.example/aac"))
+        await youtube.set("file", 206, "x")
+        _ = try await sound.file(of: "dQw4w9WgXcQ")
+        await setBotChecks()
+        for _ in 0..<3 { await ask(.botCheck) }
         asked = await youtube.asked
-        XCTAssertEqual(asked.count, 4)
+        XCTAssertEqual(asked.count, 2 * 4 + 2 + 3 * 4)
+        await ask(.busy)
+        clock.date += 200
+        await ask(.busy)
+        asked = await youtube.asked
+        XCTAssertEqual(asked.count, 22, "YouTube isn't asked")
         clock.date += 60
+        await ask(.botCheck)
         await youtube.set("IOS_PRODUCER", 429, "")
-        do { _ = try await sound.file(of: "dQw4w9WgXcQ"); XCTFail() } catch { XCTAssertEqual(error as? SoundProblem, .busy) }
+        await ask(.busy)
         asked = await youtube.asked
-        XCTAssertEqual(asked.count, 5)
+        XCTAssertEqual(asked.count, 27)
     }
 }
 
@@ -215,6 +231,102 @@ final class DownloadQueueTests: XCTestCase {
         try await queue.cancelAll()
         counts = try await queue.counts()
         XCTAssertEqual([counts.waiting, counts.failed], [0, 0])
+    }
+
+    /// A song YouTube won't give now doesn't hold up the others: it is handed out again only in the next round, and after them.
+    func testASongYouTubeRefusesGoesBehindTheOthers() async throws {
+        try turn("p", true)
+        try turn("q", true)
+        func next() async throws -> Download {
+            let found = try await queue.next()
+            return try XCTUnwrap(found)
+        }
+        let a = try await next()
+        XCTAssertEqual(a.song.song.id, "a")
+        var times = await queue.setAside(a.id, refused: true)
+        XCTAssertEqual(times, 1)
+        let b = try await next()
+        XCTAssertEqual(b.song.song.id, "b")
+        // Waits for YouTube too, but YouTube hasn't refused it.
+        times = await queue.setAside(b.id)
+        XCTAssertEqual(times, 0)
+        let c = try await next()
+        XCTAssertEqual(c.song.song.id, "c")
+        await queue.release(c.id)
+        let again = try await next()
+        XCTAssertEqual(again.id, c.id, "only what is set aside is passed over")
+        var none = try await queue.next()
+        XCTAssertNil(none)
+        await queue.lookAgain(all: false)
+        none = try await queue.next()
+        XCTAssertNil(none, "their round isn't over")
+        let ids = try await waiting()
+        XCTAssertEqual(ids, ["b", "a"], "the page shows them in the order they come")
+
+        await queue.lookAgain()
+        await queue.release(c.id)
+        for expected in ["b", "c", "a"] {
+            let song = try await next()
+            XCTAssertEqual(song.song.song.id, expected)
+        }
+        times = await queue.setAside(a.id, refused: true)
+        XCTAssertEqual(times, 2)
+        await queue.passOver([b.id, c.id])
+        await queue.release(b.id)
+        let passed = try await queue.next()
+        XCTAssertNil(passed)
+        // Failed and asked for again by the listener: like any other.
+        try await queue.fail(a.id, because: "YouTube asked us to wait")
+        try await queue.retry(a.id)
+        let retried = try await next()
+        XCTAssertEqual(retried.id, a.id)
+    }
+
+    /// The iPhone's backup has the list of songs but not the downloaded files: on a phone restored from it they come in again.
+    func testDownloadedFilesThatAreGoneAreWantedAgainAndKeepWhatTheListenerMadeOfThem() async throws {
+        let mine = try store.add(track("Song b", "mine.flac"))
+        try turn("p", true)
+        try turn("q", true)
+        var added: [String: Track] = [:]
+        for name in ["a", "c"] {
+            let next = try await queue.next(), song = try XCTUnwrap(next)
+            XCTAssertEqual(song.song.song.id, name, "b is the listener's own file")
+            added[name] = try await queue.finish(song.id, with: track("Song " + name, name + ".m4a"))
+        }
+        XCTAssertEqual(try store.downloadedFiles(), ["a.m4a", "c.m4a"])
+        let a = try XCTUnwrap(added["a"]), day = Date(timeIntervalSince1970: 1000)
+        try store.setLiked(a.id, at: day)
+        try store.countPlay(a.id)
+        // "c" is no longer in a playlist that is kept, but it was on the phone.
+        try turn("q", false)
+
+        try store.wantAgain(["a.m4a", "c.m4a"])
+        XCTAssertEqual(try store.tracks().map(\.id), [mine.id])
+        XCTAssertEqual(try store.downloadedFiles(), [])
+        await queue.lookAgain()
+        let ids = try await waiting()
+        XCTAssertEqual(ids, ["a", "c"])
+        let next = try await queue.next(), song = try XCTUnwrap(next)
+        let back = try await queue.finish(song.id, with: track("Song a", "new.m4a"))
+        XCTAssertEqual(back?.likedAt, day)
+        XCTAssertEqual(back?.playCount, 1)
+        XCTAssertEqual(try XCTUnwrap(back).addedAt.timeIntervalSince1970, a.addedAt.timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertEqual(try store.tracks().first { $0.fileName == "new.m4a" }?.likedAt, day)
+        XCTAssertEqual(try store.downloadedFiles(), ["new.m4a"])
+    }
+
+    /// A song that was downloaded and deleted, and then found in the listener's own files: theirs belongs in the backup.
+    func testTheListenersOwnFileIsNotADownloadedOne() async throws {
+        try turn("p", true)
+        let next = try await queue.next(), a = try XCTUnwrap(next)
+        let added = try await queue.finish(a.id, with: track("Song a", "1.m4a"))
+        try store.remove(XCTUnwrap(added).id)
+        _ = try store.add(track("Song a", "mine.flac"))
+        try turn("p", true)
+        await queue.lookAgain()
+        _ = try await queue.next()
+        XCTAssertNotNil(try store.songs(in: store.playlists()[0].id)[0].trackID, "it is the listener's file now")
+        XCTAssertEqual(try store.downloadedFiles(), [])
     }
 
     func testADeletedSongIsNotDownloadedBack() async throws {

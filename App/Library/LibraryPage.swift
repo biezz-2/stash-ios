@@ -22,12 +22,13 @@ struct LibraryPage: View {
     @Environment(Library.self) private var library
     @Environment(Player.self) private var player
     @Environment(SyncModel.self) private var sync
+    @Environment(Accounts.self) private var accounts
     @Environment(\.palette) private var palette
     @Environment(\.album) private var album
     @AppStorage("library.sort") private var sort = SongSort.recentlyAdded
     @State private var chip = UserDefaults.standard.string(forKey: "chip").flatMap(Chip.init) ?? .songs
     @State private var searching = false
-    @State private var query = ""
+    @State private var query = UserDefaults.standard.string(forKey: "query") ?? ""
     @State private var picking = false
     /// Nil until they've been worked out the first time.
     @State private var lists: Lists?
@@ -43,14 +44,14 @@ struct LibraryPage: View {
         init(_ want: Wanted) {
             let found = want.tracks.matching(want.query)
             songs = found.sorted(by: want.sort)
-            liked = found.filter(\.isLiked).sorted { ($0.likedAt ?? .distantPast) > ($1.likedAt ?? .distantPast) }
+            liked = found.liked(and: want.serviceLikes)
             recent = want.query.isEmpty ? Array(want.tracks.prefix(12)) : []
             artists = found.byArtist()
             albums = found.byAlbum()
         }
     }
 
-    private struct Wanted: Equatable, Sendable { let tracks: [Track]; let query: String; let sort: SongSort }
+    private struct Wanted: Equatable, Sendable { let tracks: [Track]; let serviceLikes: [Int64]; let query: String; let sort: SongSort }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -60,9 +61,9 @@ struct LibraryPage: View {
             chips
             if let lists { list(lists) } else { Spacer() }
         }
-        .task(id: Wanted(tracks: library.tracks, query: query, sort: sort)) {
+        .task(id: Wanted(tracks: library.tracks, serviceLikes: sync.serviceLikes, query: query, sort: sort)) {
             // Off the main thread: a library of tens of thousands takes long enough to make typing stutter.
-            let want = Wanted(tracks: library.tracks, query: query, sort: sort)
+            let want = Wanted(tracks: library.tracks, serviceLikes: sync.serviceLikes, query: query, sort: sort)
             let made = await Task.detached(priority: .userInitiated) { Lists(want) }.value
             guard !Task.isCancelled else { return }
             lists = made
@@ -194,7 +195,10 @@ struct LibraryPage: View {
                 .stashList()
             }
         case .liked:
-            if lists.liked.isEmpty { nothing("No liked songs yet", "Songs you like show up here.") } else {
+            if lists.liked.isEmpty, !query.isEmpty { empty } else if lists.liked.isEmpty {
+                let isComing = sync.picked.contains { $0.kind == .liked }
+                nothing("No liked songs yet", isComing ? "Your liked songs show up here once they're downloaded." : "Songs you like show up here.")
+            } else {
                 List { songRows(lists.liked) }.stashList()
             }
         case .playlists: playlists
@@ -207,14 +211,17 @@ struct LibraryPage: View {
     @ViewBuilder private var playlists: some View {
         let shown = sync.picked.filter { query.isEmpty || $0.name.localizedStandardContains(query) }
         if shown.isEmpty {
-            if query.isEmpty { nothing("No playlists yet", "Playlists you save from the Sync tab show up here.") } else { empty }
+            if query.isEmpty {
+                nothing("No playlists yet", accounts.connected.isEmpty ? "Connect Spotify or YouTube Music in the Sync tab, then choose the playlists to keep on this phone."
+                        : "Playlists you save from the Sync tab show up here.")
+            } else { empty }
         } else {
             List(shown) { playlist in Button { openedPlaylist = playlist } label: { PlaylistText(playlist: playlist) }.songRow() }.stashList()
         }
     }
 
     @ViewBuilder private func groups(_ groups: [SongGroup], none: LocalizedStringKey) -> some View {
-        if groups.isEmpty { nothing(none, "They come from the songs in your library.") } else {
+        if groups.isEmpty, !query.isEmpty { empty } else if groups.isEmpty { nothing(none, "They come from the songs in your library.") } else {
             List(groups) { group in Button { opened = group } label: { GroupRow(group: group) }.songRow() }.stashList()
         }
     }
@@ -265,16 +272,18 @@ struct LibraryPage: View {
         if !query.isEmpty {
             nothing("No matches", "Nothing in your library matches “\(query)”.")
         } else {
+            let isConnected = !accounts.connected.isEmpty
             ScrollView {
                 VStack(spacing: 12) {
                     Text("No songs yet").stashFont(.title)
-                    Text("Connect Spotify or YouTube Music and your playlists' songs show up here. You can also find songs in Search, or import audio files from this phone.")
+                    Text(isConnected ? "Songs from the playlists you save in the Sync tab show up here. You can also find songs in Search, or import audio files from this phone."
+                         : "Connect Spotify or YouTube Music and your playlists' songs show up here. You can also find songs in Search, or import audio files from this phone.")
                         .stashFont(.body)
                         .foregroundStyle(Color(palette.textSecondary))
                         .multilineTextAlignment(.center)
                         .padding(.bottom, 8)
                     Button { openTab(.sync) } label: {
-                        Text("Connect a music service")
+                        Text(isConnected ? "Choose playlists" : "Connect a music service")
                             .stashFont(.bodyStrong)
                             .foregroundStyle(album.onAccent)
                             .padding(.horizontal, 24)

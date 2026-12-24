@@ -41,6 +41,7 @@ public final class LibraryStore {
             """,
         ],
         downloadsSchema,
+        lostSchema,
     ]
 
     let db: Database

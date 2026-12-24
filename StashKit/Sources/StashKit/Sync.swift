@@ -5,11 +5,18 @@ import FoundationNetworking
 
 /// A library on a service Stash can sync.
 public protocol MusicService: Sendable {
+    /// Whether the service has taken the sign-in, even if it couldn't say whose it is.
+    var isSignedIn: Bool { get async }
     func profile() async throws -> AccountProfile
     func playlists() async throws -> Remote<RemotePlaylist>
     func mixes() async throws -> Remote<RemotePlaylist>
     func likedSongs() async throws -> Remote<RemoteTrack>
     func tracks(of playlist: String) async throws -> Remote<RemoteTrack>
+}
+
+extension MusicService {
+    /// Most say so only by answering.
+    public var isSignedIn: Bool { get async { false } }
 }
 
 /// What a sync did with one service.
@@ -43,6 +50,7 @@ public actor Syncer {
 
     public func playlists() throws -> [Playlist] { try store.playlists() }
     public func songs(in playlist: Int64) throws -> [SyncedSong] { try store.songs(in: playlist) }
+    public func serviceLikes() throws -> [Int64] { try store.serviceLikes() }
     public func setOn(_ playlists: [Int64], _ on: Bool) throws { for p in playlists { try store.setOn(p, on) } }
 
     public func runs() throws -> [SyncRun] { try store.runs() }
@@ -56,9 +64,20 @@ public actor Syncer {
         var report = SyncReport()
         await progress(.listing)
         do {
-            let playlists = try await service.playlists()
-            var mixes = Remote<RemotePlaylist>([], isComplete: false)
-            do { mixes = try await service.mixes() } catch { try Self.stop(on: error); report.troubled.append("Mixes") }
+            // A list that can't be read costs neither the other one nor the songs of Liked Songs and what is picked already.
+            var playlists = Remote<RemotePlaylist>([], isComplete: false), mixes = playlists, failure: (any Error)?
+            do { playlists = try await service.playlists() } catch {
+                try Self.stop(on: error)
+                // No answer at all is the connection, not the list: anything more would only be waited for too.
+                if error is URLError { throw error }
+                failure = error
+            }
+            do { mixes = try await service.mixes() } catch {
+                try Self.stop(on: error)
+                // Neither works: it's the service, and asking for each playlist would take long for nothing.
+                if let failure { throw failure }
+                report.troubled.append("Mixes")
+            }
             try Task.checkCancellation()
             // A mix the listener has saved is listed twice: it stays a mix.
             let mixIDs = Set(mixes.items.map(\.id))

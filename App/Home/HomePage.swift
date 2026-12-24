@@ -7,6 +7,7 @@ struct HomePage: View {
     let openTab: (StashTab) -> Void
     @Environment(SyncModel.self) private var sync
     @Environment(Library.self) private var library
+    @Environment(Accounts.self) private var accounts
     @Environment(\.palette) private var palette
     @Environment(\.album) private var album
     @State private var opened: Playlist?
@@ -17,8 +18,10 @@ struct HomePage: View {
 
     var body: some View {
         let picked = sync.picked
-        let playlists = picked.filter { $0.kind != .mix }
-        let liked = library.tracks.filter(\.isLiked).count
+        let playlists = picked.filter { $0.kind == .playlist }
+        // One card for all liked songs, as on Android: it opens the Library's Liked list, which has the services' too.
+        let likes = Set(sync.serviceLikes), liked = library.tracks.filter { $0.isLiked || likes.contains($0.id) }.count
+        let hasLiked = liked > 0 || picked.contains { $0.kind == .liked }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 Image("Wordmark").resizable().scaledToFit().frame(height: 37)
@@ -28,9 +31,9 @@ struct HomePage: View {
                     .padding(.horizontal, 20)
                     .padding(.vertical, 16)
                 if picked.isEmpty && liked == 0 { personalize }
-                if !playlists.isEmpty || liked > 0 {
+                if !playlists.isEmpty || hasLiked {
                     HomeRail(title: "Your playlists") {
-                        if liked > 0 { Button { library.show = .liked; openTab(.library) } label: { LikedCard(count: liked) } }
+                        if hasLiked { Button { library.show = .liked; openTab(.library) } label: { LikedCard(count: liked) } }
                         ForEach(playlists.prefix(Self.railLimit)) { p in Button { opened = p } label: { HomeCard(playlist: p) } }
                     }
                 }
@@ -51,14 +54,16 @@ struct HomePage: View {
         .task { await sync.load() }
     }
 
-    /// Android's PersonalizeCard: nothing is kept on this phone yet.
+    /// Android's PersonalizeCard: nothing is kept on this phone yet. A sync alone doesn't fill Home here, so it says what is still to do.
     private var personalize: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let isConnected = !accounts.connected.isEmpty
+        return VStack(alignment: .leading, spacing: 10) {
             Text("Personalize your Home").stashFont(.titleSmall)
-            Text("Connect a service and run a sync so Stash can fill your Home with your playlists and mixes.")
+            Text(isConnected ? "Choose playlists in Sync and they show up here."
+                 : "Connect Spotify or YouTube Music, then choose the playlists to keep on this phone.")
                 .stashFont(.body).foregroundStyle(Color(palette.textSecondary))
             Button { openTab(.sync) } label: {
-                Text("Get started").stashFont(.bodyStrong).foregroundStyle(album.onAccent).padding(.horizontal, 20).frame(height: 40).background(album.accent, in: Capsule())
+                Text(isConnected ? "Choose playlists" : "Get started").stashFont(.bodyStrong).foregroundStyle(album.onAccent).padding(.horizontal, 20).frame(height: 40).background(album.accent, in: Capsule())
             }
             .buttonStyle(Pressed())
             .padding(.top, 2)

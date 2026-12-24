@@ -74,7 +74,7 @@ extension Service {
 }
 
 /// The web view. Its session lives in memory only: every sign-in starts fresh, and nothing is left behind on the phone.
-private struct SignInWeb: UIViewRepresentable {
+struct SignInWeb: UIViewRepresentable {
     let service: Service
     @Binding var loading: Bool
     let done: (String) -> Void
@@ -116,6 +116,19 @@ private struct SignInWeb: UIViewRepresentable {
                 self.finished = true
                 self.page.done(secret)
             }
+        }
+
+        /// Keeps the sign-in on this page. An address the YouTube app has claimed would open in that app otherwise, as the ones YouTube goes
+        /// on to after its cookie question and after Google's password do.
+        func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+            decisionHandler(Self.policy(for: action.request.url))
+        }
+
+        static func policy(for address: URL?) -> WKNavigationActionPolicy {
+            // Any other kind opens an app, not a page.
+            guard ["http", "https", "about", "blob", "data"].contains(address?.scheme?.lowercased() ?? "") else { return .cancel }
+            // WebKit's "allow without trying app link": the SDK has no name for it.
+            return WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2) ?? .allow
         }
 
         func webView(_ web: WKWebView, didStartProvisionalNavigation: WKNavigation!) { page.loading = true }

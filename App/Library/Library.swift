@@ -13,24 +13,41 @@ final class Library {
     /// "Importing 3 of 12" while files are coming in.
     private(set) var importing: (done: Int, total: Int)?
 
-    @ObservationIgnored private let store: LibraryStore?
+    @ObservationIgnored private var store: LibraryStore?
     @ObservationIgnored private let files: MusicFiles
     @ObservationIgnored let folder: URL
+    /// Stash had no folder when it started: it has just been put on this phone.
+    @ObservationIgnored let isNew: Bool
 
     init(folder: URL = .applicationSupportDirectory.appending(path: "Stash")) {
-        let files = MusicFiles(root: folder)
-        self.files = files
+        files = MusicFiles(root: folder)
         self.folder = folder
+        // Only when iOS clearly says so. Before the first unlock after a restart it can't read a file, but it does know what is there.
+        do { isNew = try !folder.checkResourceIsReachable() } catch { isNew = (error as? CocoaError)?.code == .fileReadNoSuchFile }
+        open()
+    }
+
+    /// Opens the library when that didn't work before: see `StashApp.openAgain`. True when it has been opened now.
+    @discardableResult
+    func open() -> Bool {
+        guard store == nil else { return false }
         let opened = Result {
             try files.create()
             let store = try LibraryStore(path: folder.appending(path: "library.db").path(percentEncoded: false))
+            // The iPhone's backup has the list of songs, but not what was downloaded: on a phone restored from it those songs wait for
+            // their download again.
+            if let downloaded = try? store.downloadedFiles(), let here = try? files.musicHere() {
+                try? store.wantAgain(downloaded.subtracting(here))
+                files.leaveOutOfBackup(downloaded.intersection(here))
+            }
             return (store, try store.tracks())
         }
         store = try? opened.get().0
         switch opened {
-        case .success(let found): tracks = found.1
+        case .success(let found): (tracks, message) = (found.1, nil)
         case .failure(let error): message = "Your library couldn't be opened. \(error)"
         }
+        return store != nil
     }
 
     var musicFiles: MusicFiles { files }

@@ -135,8 +135,8 @@ final class StashTidalTests: XCTestCase {
          "quota":{"used":5,"limit":300,"resetsAt":1700050000,"label":"Tidal plays"}}
         """)
 
-    private func tidal() -> StashTidal {
-        StashTidal(config: URL(string: "https://stash.example/c/config.json")!, key: key, install: install, agent: "Stash/0.1.0 (iPhone)",
+    private func tidal(install: (@Sendable () -> String)? = nil) -> StashTidal {
+        StashTidal(config: URL(string: "https://stash.example/c/config.json")!, key: key, install: install ?? { [install = self.install] in install }, agent: "Stash/0.1.0 (iPhone)",
                    tools: .init(send: { [stash] in try await stash.answer($0) }, verify: verify, now: { [clock] in clock.now }, kept: { [kept] in kept.data }, keep: { [kept] in kept.keep($0) }))
     }
 
@@ -150,6 +150,20 @@ final class StashTidalTests: XCTestCase {
 
     private func query(_ r: URLRequest?) -> [String: String] {
         Dictionary(uniqueKeysWithValues: (URLComponents(url: r!.url!, resolvingAgainstBaseURL: true)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+    }
+
+    /// Before the first unlock after a restart of the phone its own id can't be read. It is counted under that one as soon as it can be.
+    func testAnInstallIdThatIsReadLaterIsUsedFromThenOn() async throws {
+        await serve()
+        await stash.set("quota", .init(body: #"{"used":5,"limit":300,"resetsAt":1700050000}"#))
+        let read = Kept()
+        let tidal = tidal(install: { read.data.map { String(decoding: $0, as: UTF8.self) } ?? "a-spare-one" })
+        for id in ["a-spare-one", install] {
+            if id == install { read.keep(Data(id.utf8)) }
+            try await tidal.askAllowance()
+            let asked = await stash.last("quota")
+            XCTAssertEqual(asked?.value(forHTTPHeaderField: "X-Stash-Install"), id)
+        }
     }
 
     func testASongsSoundIsAskedForSignedAndCounted() async throws {
@@ -240,6 +254,11 @@ final class StashTidalTests: XCTestCase {
         await assertThrows(TidalProblem.busy(seconds: 42)) { _ = try await tidal.sound(of: "td:5", DownloadChoice()) }
         await refuse(503, "unavailable", headers: ["Retry-After": "30"])
         await assertThrows(TidalProblem.busy(seconds: 30)) { _ = try await tidal.sound(of: "td:5", DownloadChoice()) }
+        // However long it says, Stash asks again.
+        await refuse(503, "unavailable", headers: ["Retry-After": "7200"])
+        await assertThrows(TidalProblem.busy(seconds: 900)) { _ = try await tidal.sound(of: "td:5", DownloadChoice()) }
+        await refuse(429, "rate_limited", more: #","retryAfter":7200"#)
+        await assertThrows(TidalProblem.busy(seconds: 3600)) { _ = try await tidal.sound(of: "td:5", DownloadChoice()) }
         await refuse(502, "unavailable", more: #","retryAfter":15"#)
         await assertThrows(TidalProblem.refused) { _ = try await tidal.sound(of: "td:5", DownloadChoice()) }
         await refuse(400, "bad_request")
@@ -270,6 +289,21 @@ final class StashTidalTests: XCTestCase {
         let quota = await stash.last("quota")
         XCTAssertEqual(quota?.url?.path, "/v1/tok/quota")
         XCTAssertEqual(quota?.value(forHTTPHeaderField: "X-Stash-Ts"), "1700006401")
+    }
+
+    /// On a phone whose clock is ahead, the day is over before the server's is.
+    func testAnAllowanceWhoseDayIsOverByThePhonesClockIsAskedAboutOnceAMinute() async throws {
+        await serve()
+        let tidal = tidal(), inAMinute = Date(timeIntervalSince1970: 1_700_000_060)
+        await stash.set("stream", .init(status: 429, body: #"{"error":{"code":"quota_exceeded","message":"x","retryAfter":600,"quota":{"used":300,"limit":300,"resetsAt":1699999700}}}"#))
+        for _ in 0..<3 { await assertThrows(TidalProblem.spent(until: inAMinute)) { _ = try await tidal.sound(of: "td:5", DownloadChoice()) } }
+        var asked = await stash.count("stream")
+        XCTAssertEqual(asked, 1)
+        clock.pass(60)
+        await stash.set("stream", flac)
+        _ = try await tidal.sound(of: "td:5", DownloadChoice())
+        asked = await stash.count("stream")
+        XCTAssertEqual(asked, 2)
     }
 
     func testTheSongIsFoundAsTheSamePerformanceLosslessFirst() async throws {
@@ -329,6 +363,13 @@ final class StashTidalTests: XCTestCase {
         await serve()
         await stash.remove("tidal.example/v1/tok/manifest.json")
         await assertThrows(URLError(.cannotConnectToHost)) { _ = try await self.tidal().sound(of: "td:5", DownloadChoice()) }
+        // Nor is one in trouble, or a config that Stash's servers can't give just now.
+        await stash.set("tidal.example/v1/tok/manifest.json", .init(status: 520, body: ""))
+        await assertThrows(ServiceProblem.refused(520)) { _ = try await self.tidal().sound(of: "td:5", DownloadChoice()) }
+        kept.keep(nil)
+        await stash.set("config.json", .init(status: 500, body: ""))
+        await assertThrows(ServiceProblem.refused(500)) { _ = try await self.tidal().sound(of: "td:5", DownloadChoice()) }
+        await serve()
         await stash.set("tidal.example/v1/tok/manifest.json", .init(body: #"{"id":"tidal","resources":["search"]}"#))
         await assertThrows(TidalProblem.off) { _ = try await self.tidal().sound(of: "td:5", DownloadChoice()) }
     }

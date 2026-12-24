@@ -13,6 +13,10 @@ struct StashApp: App {
     @State private var downloadSettings: DownloadSettings
     @State private var search: Search
     @Environment(\.scenePhase) private var scene
+    /// iOS can start Stash before the phone is unlocked for the first time after a restart: ahead of time, or because downloads have come in.
+    /// Nothing Stash keeps can be read then, and the listener is later shown that same start. So each time Stash comes on the screen or
+    /// leaves it, and when iOS wakes it for a sync, what couldn't be opened is opened. What is open stays as it is.
+    private let openAgain: @MainActor () -> Void
 
     init() {
         let library = Library()
@@ -21,11 +25,12 @@ struct StashApp: App {
         let ended = Crashes.shared.isOnScreen ? "; the last time it ended while it was on the screen" : ""
         Journal.shared.note("app", "started: \(Diagnostics.version) (\(Diagnostics.build)), \(Diagnostics.model), iOS \(ProcessInfo.processInfo.operatingSystemVersionString)\(ended)")
         MXMetricManager.shared.add(Crashes.shared)
-        _player = State(initialValue: Player(library: library))
+        let player = Player(library: library)
+        _player = State(initialValue: player)
         #if DEBUG
-        let accounts = DebugLaunch.accounts() ?? Accounts(), client = DebugLaunch.client()
+        let accounts = DebugLaunch.accounts() ?? Accounts(isFresh: library.isNew), client = DebugLaunch.client()
         #else
-        let accounts = Accounts(), client: ((Service) -> (any MusicService)?)? = nil
+        let accounts = Accounts(isFresh: library.isNew), client: ((Service) -> (any MusicService)?)? = nil
         #endif
         _accounts = State(initialValue: accounts)
         let sync = SyncModel(folder: library.folder, accounts: accounts, client: client)
@@ -39,13 +44,28 @@ struct StashApp: App {
         #endif
         _downloadSettings = State(initialValue: downloadSettings)
         #if DEBUG
-        _search = State(initialValue: Search(catalog: DebugLaunch.catalog() ?? .youTube(send: Downloads.youTube)))
+        let search = Search(catalog: DebugLaunch.catalog() ?? .youTube(send: Downloads.youTube))
         #else
-        _search = State(initialValue: Search(catalog: .youTube(send: Downloads.youTube)))
+        let search = Search(catalog: .youTube(send: Downloads.youTube))
         #endif
+        _search = State(initialValue: search)
         _downloads = State(initialValue: downloads)
         sync.onChange = { downloads.start() }
         downloads.onArrival = { Task { await sync.load() } }
+        openAgain = {
+            let isBack = library.open()
+            if isBack { UserDefaults.standard.fallBack(on: UserDefaults.file) }
+            accounts.open()
+            sync.open()
+            downloads.open()
+            guard isBack else { return }
+            Journal.shared.open(in: library.folder.appending(path: "log"))
+            Journal.shared.note("app", "the library couldn't be opened at the start, and is open now")
+            downloadSettings.read()
+            search.read()
+            player.restore()
+        }
+        sync.openAgain = openAgain
         AutoSync.register(sync, downloads)
     }
 
@@ -62,14 +82,15 @@ struct StashApp: App {
                 .environment(downloadSettings)
                 .environment(search)
                 .onChange(of: scene, initial: true) { _, now in
+                    openAgain()
                     Crashes.shared.isOnScreen = now == .active
                     if now != .inactive { Journal.shared.note("app", now == .active ? "on the screen" : "in the background") }
                     switch now {
                     case .active:
                         downloads.start()
-                        Task { await sync.catchUp() }
+                        Task { await sync.comeBack() }
                     // Asked again each time: iOS forgets a request once it has been used.
-                    case .background: AutoSync.plan(sync.schedule)
+                    case .background: sync.plan()
                     default: break
                     }
                 }
@@ -83,6 +104,15 @@ struct StashApp: App {
             try? await Task.sleep(for: .seconds(15))
         }
     }
+}
+
+extension UserDefaults {
+    /// Where iOS keeps this app's settings.
+    static var file: URL { .libraryDirectory.appending(path: "Preferences/\(Bundle.main.bundleIdentifier ?? "").plist") }
+
+    /// Takes from [file] what isn't known here, without writing anything. An app that was started before the first unlock can go on being told
+    /// that it has no settings, for as long as it runs.
+    func fallBack(on file: URL) { if let kept = NSDictionary(contentsOf: file) as? [String: Any] { register(defaults: kept) } }
 }
 
 #if DEBUG
@@ -99,7 +129,7 @@ enum DebugLaunch {
             func save(_ data: Data, as name: String) {}
             func remove(_ name: String) {}
         }
-        return Accounts(store: Pretend()) { _, _ in AccountProfile(id: "demo", name: "Demo") }
+        return Accounts(store: Pretend(), isFresh: false) { service, _ in PretendService(service: service, isSlow: false) }
     }
 
     /// `-pretend YES`: a made-up library behind both accounts. `-pretend slow` stays in the middle of a sync, `-pretend waits` before one.
@@ -111,15 +141,17 @@ enum DebugLaunch {
     }
 
     /// `-lossless YES`: a Stash Tidal that has no song, with some of today's allowance used. `-lossless spent`: with all of it used.
+    /// `-lossless busy`: one that is too busy.
     static func lossless() -> Lossless? {
         guard let how = UserDefaults.standard.string(forKey: "lossless") else { return nil }
         let isSpent = how == "spent"
         // At the next full hour, so the screenshots say a whole one.
         let resets = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 / 3600).rounded(.up) * 3600 + 3600)
-        return Lossless(find: { song in isSpent ? TidalTrack(id: "td:1", song: song, best: "lossless") : nil },
-                        sound: { _, _ in throw TidalProblem.spent(until: resets) },
-                        pieces: { _ in "" },
-                        allowance: { _ in Allowance(used: isSpent ? 300 : 212, limit: 300, resetsAt: resets) })
+        return Lossless(find: { song in
+            if how == "busy" { throw TidalProblem.busy(seconds: 240) }
+            return isSpent ? TidalTrack(id: "td:1", song: song, best: "lossless") : nil
+        }, sound: { _, _ in throw TidalProblem.spent(until: resets) }, pieces: { _ in "" },
+           allowance: { _ in Allowance(used: isSpent ? 300 : 212, limit: 300, resetsAt: resets) })
     }
 
     /// A made-up catalogue: no screenshot may ask the real YouTube.
@@ -150,14 +182,16 @@ enum DebugLaunch {
         })
     }
 
-    /// Downloads that ask nobody: four songs come in, one can't be found, and the rest stay partway.
+    /// Downloads that ask nobody: four songs come in, one can't be found, and the rest stay partway. Liked songs come in.
     static func downloads(_ library: Library, _ settings: DownloadSettings) -> Downloads? {
         // Every screenshot names its tab. None of them may look for the made-up songs on the real YouTube.
         guard UserDefaults.standard.string(forKey: "tab") != nil else { return nil }
         let comesIn = pretend != nil
-        return Downloads(library: library, settings: settings, sound: { song in
+        let downloads = Downloads(library: library, settings: settings, sound: { song in
+            // `-youtube busy`: YouTube asks to wait.
+            if UserDefaults.standard.string(forKey: "youtube") == "busy" { throw SoundProblem.busy }
             if song.song.id.hasSuffix("3") { throw SoundProblem.noMatch }
-            return SoundFile(url: URL(string: "https://stash.invalid/\(song.id)")!, length: nil)
+            return SoundFile(url: URL(string: "https://stash.invalid/\(song.song.id.hasPrefix("liked") ? 1 : song.id)")!, length: nil)
         }, fetch: { request, progress in
             await progress(0.4)
             if !comesIn || (Int(request.url!.lastPathComponent) ?? 9) > 5 { try await Task.sleep(for: .seconds(600)) }
@@ -168,6 +202,9 @@ enum DebugLaunch {
             try AVAudioFile(forWriting: file, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1]).write(from: silence)
             return file
         }, watchesNetwork: false)
+        // `-metered YES`: the phone is on mobile data.
+        if UserDefaults.standard.bool(forKey: "metered") { downloads.changed(to: .metered) }
+        return downloads
     }
 
     private static func pretendSync(_ sync: SyncModel) async {
@@ -175,6 +212,8 @@ enum DebugLaunch {
         sync.start()
         if how == "slow" { try? await Task.sleep(for: .seconds(1)) } else { await sync.finish() }
         if sync.picked.isEmpty { await sync.pick(sync.playlists(of: .spotify).filter { $0.kind == .playlist }.prefix(3).map(\.id), true) }
+        // `-likes YES`: Spotify's liked songs are kept too.
+        if UserDefaults.standard.bool(forKey: "likes") { await sync.pick(sync.playlists(of: .spotify).filter { $0.kind == .liked }.map(\.id), true) }
     }
 
     static func run(_ library: Library, _ player: Player, _ sync: SyncModel) async {

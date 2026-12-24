@@ -103,7 +103,8 @@ public actor StashTidal {
     }
 
     private let address: URL
-    private let key, install, agent: String
+    private let key, agent: String
+    private let install: @Sendable () -> String
     private let tools: Tools
 
     private var config: StashConfig?
@@ -117,8 +118,9 @@ public actor StashTidal {
     private var told: Allowance?
 
     /// [config] and [key]: where the signed config is and the public key that checks it, as the build was given them. [install]: this
-    /// install's own id (see `newInstall`). [agent]: how Stash names itself to its own servers, "Stash/0.1.0 (iPhone)".
-    public init(config: URL, key: String, install: String, agent: String, tools: Tools) {
+    /// install's own id (see `newInstall`), read each time it is needed: it may not be readable at first. [agent]: how Stash names itself to
+    /// its own servers, "Stash/0.1.0 (iPhone)".
+    public init(config: URL, key: String, install: @escaping @Sendable () -> String, agent: String, tools: Tools) {
         address = config; self.key = key; self.install = install; self.agent = agent; self.tools = tools
     }
 
@@ -196,15 +198,20 @@ public actor StashTidal {
     private func problem(_ status: Int, _ body: JSON?, _ response: HTTPURLResponse) -> any Error {
         let error = body?["error"]
         let wait = error?["retryAfter"]?.number.map { Int($0) } ?? response.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) }
+        // As on Android: no answer keeps Stash away for longer than an hour, or a quarter of one when the server is only out of room.
+        let busy = TidalProblem.busy(seconds: min(wait ?? 60, status == 429 ? 3600 : 900))
         switch error?["code"]?.text {
         case "quality_unavailable", "not_found", "region_unavailable": return TidalProblem.miss
         case "quota_exceeded":
             note(error?["quota"])
-            return TidalProblem.spent(until: told?.resetsAt ?? tools.now().addingTimeInterval(Double(wait ?? 3600)))
-        case "rate_limited": return TidalProblem.busy(seconds: wait ?? 60)
+            // By this phone's clock the day may be over already: asked again in a minute then, not at once.
+            let until = max(told?.resetsAt ?? tools.now().addingTimeInterval(Double(wait ?? 3600)), tools.now().addingTimeInterval(60))
+            told?.resetsAt = until
+            return TidalProblem.spent(until: until)
+        case "rate_limited": return busy
         default: break
         }
-        if status == 503 || status == 429 { return TidalProblem.busy(seconds: wait ?? 60) }
+        if status == 503 || status == 429 { return busy }
         // Tidal refused this one request, not the source: the song's own failure.
         if status == 502 { return TidalProblem.refused }
         return ServiceProblem.refused(status)
@@ -222,7 +229,7 @@ public actor StashTidal {
             r.setValue(agent, forHTTPHeaderField: "User-Agent")
             r.setValue("application/json", forHTTPHeaderField: "Accept")
             if let what, let relayKey = config?.relayKey {
-                let ts = Int(tools.now().timeIntervalSince1970) + ahead
+                let ts = Int(tools.now().timeIntervalSince1970) + ahead, install = self.install()
                 let signature = SHA256.hmac(key: Array(relayKey.utf8), Array("\(install):\(what):\(ts)".utf8)).map { String(format: "%02x", $0) }.joined()
                 for (name, value) in ["X-Stash-Install": install, "X-Stash-Ts": String(ts), "X-Stash-Auth": signature] { r.setValue(value, forHTTPHeaderField: name) }
             }
@@ -251,7 +258,9 @@ public actor StashTidal {
     private func found() async throws -> URL {
         if config == nil, let kept = tools.kept().flatMap(StashConfig.init) { config = kept }
         if config == nil || tools.now().timeIntervalSince(readAt) >= 6 * 3600 {
-            do { try await read() } catch { if config == nil { throw error } else { readAt = tools.now().addingTimeInterval(-6 * 3600 + 600) } }
+            do { try await read() } catch StashConfig.Problem.refused(let status) where config == nil && status >= 500 {
+                throw ServiceProblem.refused(status)
+            } catch { if config == nil { throw error } else { readAt = tools.now().addingTimeInterval(-6 * 3600 + 600) } }
         }
         if let source { return source }
         var failure: (any Error)?
@@ -260,6 +269,7 @@ public actor StashTidal {
             r.setValue(agent, forHTTPHeaderField: "User-Agent")
             do {
                 let (data, response) = try await tools.send(r)
+                if response.statusCode >= 500 { failure = ServiceProblem.refused(response.statusCode) }
                 guard response.statusCode == 200, let manifest = JSON(data) else { continue }
                 // The one whose manifest is Tidal's and that gives sound.
                 if manifest["id"]?.text == "tidal", manifest["resources"]?.array?.contains(.string("stream")) == true {
@@ -269,7 +279,7 @@ public actor StashTidal {
                 }
             } catch { failure = error }
         }
-        // Not reached is not the same as not there: the first passes.
+        // Not reached, or in trouble, is not the same as not there: that passes.
         throw failure ?? TidalProblem.off
     }
 

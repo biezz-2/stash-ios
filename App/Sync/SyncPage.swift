@@ -14,12 +14,10 @@ struct SyncPage: View {
     @Environment(Downloads.self) private var downloads
     @State private var scheduleOpen = UserDefaults.standard.string(forKey: "sheet") == "schedule"
 
-    /// The services to show: an expired sign-in still has its playlists.
-    private var connected: [Service] { Service.allCases.filter { ![.signedOut, .connecting].contains(accounts.state($0)) } }
-    private var expired: [Service] { connected.filter { if case .expired = accounts.state($0) { true } else { false } } }
+    private var expired: [Service] { accounts.connected.filter { if case .expired = accounts.state($0) { true } else { false } } }
 
     var body: some View {
-        let connected = connected, arts = covers
+        let connected = accounts.connected, arts = covers
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if !expired.isEmpty { expiredBanner.padding(.top, 12) }
@@ -35,6 +33,8 @@ struct SyncPage: View {
                     }
                     .padding(.top, 14)
                 }
+                // Songs picked in Search wait or fail without an account too, and while a sync runs.
+                if connected.isEmpty || sync.isSyncing, downloads.hasAny { downloadsRow.padding(.top, 26) }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
@@ -168,7 +168,7 @@ struct SyncPage: View {
     private func syncing(_ connected: [Service]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             title("Bringing in your music").padding(.bottom, 6)
-            note("You can leave this screen.").padding(.bottom, 20)
+            note("Keep Stash open. You can look around meanwhile.").padding(.bottom, 20)
             HStack(spacing: 12) {
                 Text(phaseText).stashFont(.body).lineLimit(1)
                 Spacer(minLength: 0)
@@ -335,6 +335,11 @@ struct SyncPage: View {
         .background(amber.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(amber.opacity(0.5)) }
     }
+}
+
+extension Accounts {
+    /// The services to show: an expired sign-in still has its playlists.
+    var connected: [Service] { Service.allCases.filter { ![.signedOut, .connecting].contains(state($0)) } }
 }
 
 extension Service {

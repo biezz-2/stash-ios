@@ -7,32 +7,46 @@ import SwiftUI
 /// up for it (`SyncModel.catchUp`).
 @MainActor
 enum AutoSync {
-    private static let id = "app.stashfm.ios.sync"
+    static let id = name(in: Bundle.main.infoDictionary ?? [:])
 
     /// Must happen before the app has finished launching.
     static func register(_ sync: SyncModel, _ downloads: Downloads) {
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
+        let isPermitted = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
             MainActor.assumeIsolated {
                 Journal.shared.note("sync", "iOS woke Stash for it")
                 let work = Task {
-                    plan(sync.schedule)
-                    await sync.catchUp()
-                    await sync.finish()
-                    // Whatever iOS's time allows; the rest waits for the next time.
-                    await downloads.finish()
+                    await Self.use(sync, downloads)
                     task.setTaskCompleted(success: !Task.isCancelled)
                 }
                 task.expirationHandler = {
                     Task { @MainActor in
                         Journal.shared.note("sync", "iOS took its time back")
-                        sync.stop()
+                        sync.cutOff()
                         downloads.suspend()
                         work.cancel()
                     }
                 }
             }
         }
+        if !isPermitted { Journal.shared.note("sync", "iOS won't wake Stash for it: \(id) isn't permitted") }
     }
+
+    /// What Stash does with the time iOS gives it. When that is taken back, this ends at once.
+    static func use(_ sync: SyncModel, _ downloads: Downloads, isOnScreen: @MainActor () -> Bool = { UIApplication.shared.applicationState == .active }) async {
+        sync.openAgain()
+        sync.plan()
+        await sync.catchUp()
+        await sync.finish()
+        // Whatever iOS's time allows; the rest waits for the next time.
+        if !Task.isCancelled { await downloads.finish() }
+        guard Task.isCancelled else { return }
+        // A sync that was cut off starts the downloads too: too late now. For a listener who has opened Stash meanwhile they go on.
+        if isOnScreen() { downloads.start() } else { downloads.suspend() }
+    }
+
+    /// The task's name as this copy of Stash permits it. AltStore and SideStore put their own app id in it when they install Stash, and iOS
+    /// refuses any other.
+    static func name(in info: [String: Any]) -> String { (info["BGTaskSchedulerPermittedIdentifiers"] as? [String])?.first ?? "app.stashfm.ios.sync" }
 
     static func plan(_ schedule: SyncSchedule) {
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
@@ -41,7 +55,9 @@ enum AutoSync {
         request.earliestBeginDate = next
         request.requiresNetworkConnectivity = true
         // Fails in the simulator and when the owner has turned background refresh off: opening the app still catches up.
-        try? BGTaskScheduler.shared.submit(request)
+        do { try BGTaskScheduler.shared.submit(request) } catch {
+            Journal.shared.note("sync", "iOS won't wake Stash for it: \((error as NSError).domain) \((error as NSError).code)")
+        }
     }
 
     /// Whether the phone is on a network that doesn't cost by the megabyte.

@@ -50,18 +50,18 @@ struct SearchPage: View {
         .task { open(Self.firstPlace) }
     }
 
-    /// `-search 'words'` searches at once, `-album YES` and `-artist YES` open the first of each, `-pick YES` wants the first three songs: the
-    /// screenshots in CI use them.
+    /// `-search 'words'` searches at once, `-album YES` and `-artist YES` open the first of each, `-pick YES` wants the first three songs and
+    /// `-pick 8` the first eight: the screenshots in CI use them.
     private static var firstPlace: String? { ["album", "artist"].first { UserDefaults.standard.bool(forKey: $0) } }
 
     private func open(_ kind: String?) {
         if let words = UserDefaults.standard.string(forKey: "search"), search.query.isEmpty { search.again(words) }
-        let picks = UserDefaults.standard.bool(forKey: "pick")
-        guard kind != nil || picks else { return }
+        let picks = UserDefaults.standard.string(forKey: "pick").map { Int($0) ?? 3 } ?? 0
+        guard kind != nil || picks > 0 else { return }
         Task {
             await search.settle()
             guard case .results(let found) = search.status else { return }
-            if picks { downloads.pick(Array(found.songs.prefix(3))) }
+            downloads.pick(Array(found.songs.prefix(picks)))
             if kind == "album", let a = found.albums.first { opened = .album(a) } else if kind == "artist", let a = found.artists.first { opened = .artist(a) }
         }
     }
