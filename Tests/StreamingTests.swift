@@ -3,13 +3,13 @@ import StashKit
 import XCTest
 @testable import Stash
 
-/// Sounds on a server that knows ranges. It can hold back what comes after a place in a file.
+/// Sounds on a server that knows ranges. It can hold back a stretch of a file.
 private final class SoundServer: @unchecked Sendable {
     private let lock = NSLock()
-    private var files: [String: Data] = [:], stopsAt: Int?, isGone = false, count = 0
+    private var files: [String: Data] = [:], held: Range<Int>?, isGone = false, count = 0
 
     func put(_ data: Data, at path: String) { lock.withLock { files[path] = data } }
-    func hold(from byte: Int?) { lock.withLock { stopsAt = byte } }
+    func hold(_ bytes: Range<Int>?) { lock.withLock { held = bytes } }
     func goAway(_ isGone: Bool) { lock.withLock { self.isGone = isGone } }
     var asked: Int { lock.withLock { count } }
 
@@ -17,7 +17,7 @@ private final class SoundServer: @unchecked Sendable {
         { request in
             let bounds = request.value(forHTTPHeaderField: "Range")?.dropFirst(6).split(separator: "-").compactMap { Int($0) } ?? []
             self.lock.withLock { self.count += 1 }
-            while self.lock.withLock({ (self.stopsAt ?? .max) <= bounds.first ?? 0 }) { try await Task.sleep(for: .milliseconds(20)) }
+            while self.lock.withLock({ self.held?.contains(bounds.first ?? 0) == true }) { try await Task.sleep(for: .milliseconds(20)) }
             if self.lock.withLock({ self.isGone }) { throw URLError(.networkConnectionLost) }
             guard let file = self.lock.withLock({ self.files[request.url!.path] }), bounds.count == 2 else {
                 return (Data(), HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!)
@@ -187,8 +187,8 @@ final class StreamingTests: XCTestCase {
 
     func testAStreamThatRunsDryWaitsAndGoesOnWhereItWas() async throws {
         let bytes = try Data(contentsOf: fixture("streamed-long.m4a")).count
-        // The first eight seconds are here, the rest hangs.
-        server.hold(from: bytes * 3 / 10)
+        // The first eight seconds are here, the rest hangs. What says where everything is stands at this file's end, and is here too.
+        server.hold(bytes * 3 / 10..<bytes * 9 / 10)
         player.play(songs([("Long", "streamed-long.m4a")]))
         try await wait(for: "sound") { player.position > 0.2 }
         player.seek(to: 6.5)
@@ -197,7 +197,7 @@ final class StreamingTests: XCTestCase {
         XCTAssertTrue(player.isPlaying)
         try await Task.sleep(for: .seconds(1))
         XCTAssertEqual(player.position, stopped, "the clock stands still meanwhile")
-        server.hold(from: nil)
+        server.hold(nil)
         try await wait(for: "playing on") { !player.isBuffering && player.position > stopped + 0.3 }
         XCTAssertLessThan(player.position, stopped + 1.5)
     }
