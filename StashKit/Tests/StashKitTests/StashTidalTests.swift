@@ -254,6 +254,11 @@ final class StashTidalTests: XCTestCase {
         await assertThrows(TidalProblem.busy(seconds: 42)) { _ = try await tidal.sound(of: "td:5", DownloadChoice()) }
         await refuse(503, "unavailable", headers: ["Retry-After": "30"])
         await assertThrows(TidalProblem.busy(seconds: 30)) { _ = try await tidal.sound(of: "td:5", DownloadChoice()) }
+        // However long it says, Stash asks again.
+        await refuse(503, "unavailable", headers: ["Retry-After": "7200"])
+        await assertThrows(TidalProblem.busy(seconds: 900)) { _ = try await tidal.sound(of: "td:5", DownloadChoice()) }
+        await refuse(429, "rate_limited", more: #","retryAfter":7200"#)
+        await assertThrows(TidalProblem.busy(seconds: 3600)) { _ = try await tidal.sound(of: "td:5", DownloadChoice()) }
         await refuse(502, "unavailable", more: #","retryAfter":15"#)
         await assertThrows(TidalProblem.refused) { _ = try await tidal.sound(of: "td:5", DownloadChoice()) }
         await refuse(400, "bad_request")
@@ -284,6 +289,21 @@ final class StashTidalTests: XCTestCase {
         let quota = await stash.last("quota")
         XCTAssertEqual(quota?.url?.path, "/v1/tok/quota")
         XCTAssertEqual(quota?.value(forHTTPHeaderField: "X-Stash-Ts"), "1700006401")
+    }
+
+    /// On a phone whose clock is ahead, the day is over before the server's is.
+    func testAnAllowanceWhoseDayIsOverByThePhonesClockIsAskedAboutOnceAMinute() async throws {
+        await serve()
+        let tidal = tidal(), inAMinute = Date(timeIntervalSince1970: 1_700_000_060)
+        await stash.set("stream", .init(status: 429, body: #"{"error":{"code":"quota_exceeded","message":"x","retryAfter":600,"quota":{"used":300,"limit":300,"resetsAt":1699999700}}}"#))
+        for _ in 0..<3 { await assertThrows(TidalProblem.spent(until: inAMinute)) { _ = try await tidal.sound(of: "td:5", DownloadChoice()) } }
+        var asked = await stash.count("stream")
+        XCTAssertEqual(asked, 1)
+        clock.pass(60)
+        await stash.set("stream", flac)
+        _ = try await tidal.sound(of: "td:5", DownloadChoice())
+        asked = await stash.count("stream")
+        XCTAssertEqual(asked, 2)
     }
 
     func testTheSongIsFoundAsTheSamePerformanceLosslessFirst() async throws {

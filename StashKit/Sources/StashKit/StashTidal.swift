@@ -198,15 +198,20 @@ public actor StashTidal {
     private func problem(_ status: Int, _ body: JSON?, _ response: HTTPURLResponse) -> any Error {
         let error = body?["error"]
         let wait = error?["retryAfter"]?.number.map { Int($0) } ?? response.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) }
+        // As on Android: no answer keeps Stash away for longer than an hour, or a quarter of one when the server is only out of room.
+        let busy = TidalProblem.busy(seconds: min(wait ?? 60, status == 429 ? 3600 : 900))
         switch error?["code"]?.text {
         case "quality_unavailable", "not_found", "region_unavailable": return TidalProblem.miss
         case "quota_exceeded":
             note(error?["quota"])
-            return TidalProblem.spent(until: told?.resetsAt ?? tools.now().addingTimeInterval(Double(wait ?? 3600)))
-        case "rate_limited": return TidalProblem.busy(seconds: wait ?? 60)
+            // By this phone's clock the day may be over already: asked again in a minute then, not at once.
+            let until = max(told?.resetsAt ?? tools.now().addingTimeInterval(Double(wait ?? 3600)), tools.now().addingTimeInterval(60))
+            told?.resetsAt = until
+            return TidalProblem.spent(until: until)
+        case "rate_limited": return busy
         default: break
         }
-        if status == 503 || status == 429 { return TidalProblem.busy(seconds: wait ?? 60) }
+        if status == 503 || status == 429 { return busy }
         // Tidal refused this one request, not the source: the song's own failure.
         if status == 502 { return TidalProblem.refused }
         return ServiceProblem.refused(status)
