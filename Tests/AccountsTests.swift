@@ -32,8 +32,12 @@ private actor PretendAccount: MusicService {
     func likedSongs() -> Remote<RemoteTrack> { Remote([], isComplete: true) }
     func tracks(of playlist: String) -> Remote<RemoteTrack> { Remote([], isComplete: true) }
     func profiles() -> [ServiceProfile] { [ServiceProfile(name: secret), ServiceProfile(name: "Brand", identity: ProfileIdentity(page: "1234567890123456"))] }
-    /// Another profile has another library.
-    nonisolated func acting(as identity: ProfileIdentity?) -> any MusicService { identity.map { PretendAccount("\(secret) as \($0.page)") } ?? self }
+    /// Another profile has another library, and the account's own is still there to go back to.
+    nonisolated func acting(as identity: ProfileIdentity?) -> any MusicService {
+        let own = secret.components(separatedBy: " as ")[0]
+        let wanted = identity.map { "\(own) as \($0.page)" } ?? own
+        return wanted == secret ? self : PretendAccount(wanted)
+    }
 }
 
 /// Spotify itself as far as a sign-in goes, counting what it is asked.
