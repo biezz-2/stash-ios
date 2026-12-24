@@ -35,8 +35,10 @@ final class SyncModel {
     @ObservationIgnored private let isOnWifi: () async -> Bool
     /// Told when what should be on this phone may have changed.
     @ObservationIgnored var onChange: () -> Void = {}
-    /// When Auto-sync last tried, so a service that's down isn't asked each time the app is opened.
+    /// When Auto-sync last tried, or picked playlists couldn't be read, so a service that's down isn't asked each time the app is opened.
     @ObservationIgnored private var lastTry = Date.distantPast
+    /// The listener tapped Stop: what is left waits until they sync or pick again.
+    @ObservationIgnored private var isHeld = false
 
     init(folder: URL, accounts: Accounts, defaults: UserDefaults = .standard, client: ((Service) -> (any MusicService)?)? = nil,
          isOnWifi: @escaping () async -> Bool = { await AutoSync.isOnWifi() }) {
@@ -65,16 +67,42 @@ final class SyncModel {
 
     func history() async -> [SyncRun] { (try? await syncer?.runs()) ?? [] }
 
-    func start() { run(onlyPicked: false) }
+    func start() {
+        isHeld = false
+        run(onlyPicked: false)
+    }
 
     /// Runs an Auto-sync that has come round and hasn't happened yet.
     func catchUp(at now: Date = Date()) async {
         guard schedule.isDue(at: now, lastSync: lastSync), now.timeIntervalSince(lastTry) > 600, !isSyncing else { return }
         if schedule.wifiOnly, await !isOnWifi() { return }
         lastTry = now
-        start()
+        run(onlyPicked: false, byHand: false)
     }
-    func stop() { task?.cancel() }
+
+    /// Stash is on the screen again. Reading the songs of what was picked ends soon after Stash is left, so what has never been read is read
+    /// now, whether Auto-sync is on or not.
+    func comeBack(at now: Date = Date()) async {
+        await catchUp(at: now)
+        await load()
+        guard !isSyncing, !isHeld, now.timeIntervalSince(lastTry) > 600, hasUnread else { return }
+        run(onlyPicked: true)
+    }
+
+    /// The listener's Stop.
+    func stop() {
+        isHeld = true
+        task?.cancel()
+    }
+
+    /// iOS's time is up: the rest is for when Stash is on the screen again, however soon that is.
+    func cutOff() {
+        lastTry = .distantPast
+        task?.cancel()
+    }
+
+    /// Something picked from a connected service has never been read.
+    private var hasUnread: Bool { Service.allCases.contains { s in playlists(of: s).contains { $0.isOn && $0.syncedAt == nil } && client(s) != nil } }
 
     /// Picks playlists to keep on this phone, or lets them go. The songs of one that's new are read right away.
     func pick(_ ids: [Int64], _ on: Bool) async {
@@ -83,24 +111,31 @@ final class SyncModel {
         await load()
         onChange()
         guard on, picked.contains(where: { $0.syncedAt == nil }) else { return }
-        if isSyncing { pickedMeanwhile = true } else { run(onlyPicked: true) }
+        isHeld = false
+        guard isSyncing else { return run(onlyPicked: true) }
+        pickedMeanwhile = true
+        // An Auto-sync that is under way now has somebody waiting for it too.
+        UIApplication.shared.isIdleTimerDisabled = true
     }
 
     /// Waits for the sync that's running, if any.
     func finish() async { await task?.value }
 
-    private func run(onlyPicked: Bool) {
+    /// [byHand]: the listener asked for it, now or when they picked.
+    private func run(onlyPicked: Bool, byHand: Bool = true) {
         guard phase == nil, let syncer else { return }
         let services = Service.allCases.compactMap { s in client(s).map { (s, $0) } }
         guard !services.isEmpty else { return }
         phase = .fetching
         progress = 0
         pickedMeanwhile = false
+        // A phone that locks itself would stop the sync half a minute later. iOS heeds this only while Stash is on the screen.
+        UIApplication.shared.isIdleTimerDisabled = byHand
         let started = Date()
         Journal.shared.note("sync", onlyPicked ? "reads the songs of what was picked" : "started")
         task = Task {
             // Half a minute or so to finish in when the app is left.
-            let background = UIApplication.shared.beginBackgroundTask { [weak self] in self?.stop() }
+            let background = UIApplication.shared.beginBackgroundTask { [weak self] in self?.cutOff() }
             var reports: [(Service, SyncReport)] = [], stopped = false, failure: String?
             do {
                 for (n, (service, client)) in services.enumerated() {
@@ -115,6 +150,7 @@ final class SyncModel {
                 stopped = true
             }
             await load()
+            if !stopped || failure != nil, hasUnread { lastTry = Date() }
             if !stopped {
                 trouble = Self.describe(reports)
                 // One that reached nobody isn't a sync.
@@ -136,6 +172,7 @@ final class SyncModel {
                 try? await syncer.record(run)
             }
             phase = nil
+            UIApplication.shared.isIdleTimerDisabled = false
             onChange()
             UIApplication.shared.endBackgroundTask(background)
             if pickedMeanwhile, !stopped { run(onlyPicked: true) }

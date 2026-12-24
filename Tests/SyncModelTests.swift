@@ -1,12 +1,14 @@
 import StashKit
+import UIKit
 import XCTest
 @testable import Stash
 
 private actor PretendLibrary: MusicService {
-    private var isOut = false, waits = false
+    private var isOut = false, waits = false, fails = false
     private(set) var read: [String] = []
     func set(isOut: Bool) { self.isOut = isOut }
     func set(waits: Bool) { self.waits = waits }
+    func set(fails: Bool) { self.fails = fails }
 
     func profile() throws -> AccountProfile { AccountProfile(id: "a", name: "A") }
     func playlists() throws -> Remote<RemotePlaylist> {
@@ -18,6 +20,7 @@ private actor PretendLibrary: MusicService {
     func tracks(of playlist: String) async throws -> Remote<RemoteTrack> {
         read.append(playlist)
         while waits { try await Task.sleep(for: .milliseconds(10)) }
+        if fails { throw ServiceProblem.refused(500) }
         return Remote([RemoteTrack(id: "s" + playlist, title: "S", artists: ["A"], album: "", artURL: nil, durationMs: 1, explicit: nil)], isComplete: true)
     }
 }
@@ -91,6 +94,102 @@ final class SyncModelTests: XCTestCase {
         XCTAssertEqual(m.picked.map(\.count), [1, 1])
     }
 
+    private func read(_ wanted: [String]) async throws {
+        var read = await service.read
+        for _ in 0..<200 where read != wanted {
+            try await Task.sleep(for: .milliseconds(20))
+            read = await service.read
+        }
+        XCTAssertEqual(read, wanted)
+    }
+
+    /// A sync that has listed the playlists, and one of them picked and being read.
+    private func reading(_ ref: String) async throws -> SyncModel {
+        let m = model()
+        m.start()
+        await m.finish()
+        await service.set(waits: true)
+        try await m.pick([id(ref, m)], true)
+        try await read([ref])
+        return m
+    }
+
+    func testWhatIOSCutOffIsReadWhenStashComesBack() async throws {
+        let m = try await reading("p")
+        XCTAssertFalse(m.schedule.isOn)
+        XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled, "the phone stays awake while it reads")
+        // Twice: leaving again soon after is no reason to wait.
+        for n in 1...2 {
+            m.cutOff()
+            await m.finish()
+            XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
+            XCTAssertNil(m.picked.first?.syncedAt)
+            await m.comeBack()
+            XCTAssertTrue(m.isSyncing && UIApplication.shared.isIdleTimerDisabled)
+            try await read(Array(repeating: "p", count: n + 1))
+        }
+        await service.set(waits: false)
+        await m.finish()
+        XCTAssertEqual(m.picked.map(\.count), [1])
+        XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
+        await m.comeBack(at: Date() + 3600)
+        XCTAssertFalse(m.isSyncing, "all of it has been read")
+
+        // Also when iOS ended Stash meanwhile.
+        await service.set(waits: true)
+        try await m.pick([id("q", m)], true)
+        try await read(["p", "p", "p", "q"])
+        m.cutOff()
+        await m.finish()
+        await service.set(waits: false)
+        let again = model()
+        await again.comeBack()
+        await again.finish()
+        XCTAssertEqual(again.picked.map(\.count), [1, 1])
+    }
+
+    func testWhatCantBeReadIsntTriedEachTimeStashComesBack() async throws {
+        let m = try await reading("p")
+        await service.set(fails: true)
+        await service.set(waits: false)
+        await m.finish()
+        XCTAssertNotNil(m.trouble)
+        for _ in 0..<3 { await m.comeBack() }
+        XCTAssertFalse(m.isSyncing)
+        await m.comeBack(at: Date() + 700)
+        await m.finish()
+        for _ in 0..<3 { await m.comeBack() }
+        await m.finish()
+        try await read(["p", "p"])
+    }
+
+    func testWhatTheListenerStoppedWaitsForThem() async throws {
+        let m = try await reading("p")
+        m.stop()
+        await m.finish()
+        XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
+        await m.comeBack(at: Date() + 700)
+        XCTAssertFalse(m.isSyncing)
+        await service.set(waits: false)
+        try await m.pick([id("q", m)], true)
+        await m.finish()
+        XCTAssertEqual(m.picked.map(\.count), [1, 1])
+    }
+
+    func testTheBackgroundTaskHasTheNameThisCopyPermits() {
+        XCTAssertEqual(AutoSync.id, "app.stashfm.ios.sync")
+        XCTAssertEqual(AutoSync.name(in: ["BGTaskSchedulerPermittedIdentifiers": ["app.stashfm.ios.AB12CD34EF.sync"]]), "app.stashfm.ios.AB12CD34EF.sync")
+        // The simulator refuses every request: the log says so.
+        func refusals() -> Int { Journal.shared.text().components(separatedBy: "iOS won't wake Stash for it: BGTaskSchedulerErrorDomain").count }
+        let before = refusals()
+        var schedule = SyncSchedule()
+        AutoSync.plan(schedule)
+        XCTAssertEqual(refusals(), before, "Auto-sync is off")
+        schedule.isOn = true
+        AutoSync.plan(schedule)
+        XCTAssertEqual(refusals(), before + 1)
+    }
+
     func testStoppingAndARefusedSignIn() async throws {
         let m = model()
         m.start()
@@ -123,6 +222,7 @@ final class SyncModelTests: XCTestCase {
         XCTAssertTrue(m.schedule.isOn)
         await m.catchUp(at: tomorrow)
         XCTAssertTrue(m.isSyncing)
+        XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled, "nobody asked for it, so the phone may lock itself")
         await m.finish()
         let runs = await m.history()
         XCTAssertEqual(runs.map(\.outcome), [.done])
