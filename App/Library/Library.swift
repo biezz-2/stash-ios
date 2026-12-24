@@ -31,17 +31,17 @@ final class Library {
     @discardableResult
     func open() -> Bool {
         guard store == nil else { return false }
-        do {
+        let opened = Result {
             try files.create()
             let store = try LibraryStore(path: folder.appending(path: "library.db").path(percentEncoded: false))
-            tracks = try store.tracks()
-            self.store = store
-            message = nil
-            return true
-        } catch {
-            message = "Your library couldn't be opened. \(error)"
-            return false
+            return (store, try store.tracks())
         }
+        store = try? opened.get().0
+        switch opened {
+        case .success(let found): (tracks, message) = (found.1, nil)
+        case .failure(let error): message = "Your library couldn't be opened. \(error)"
+        }
+        return store != nil
     }
 
     var musicFiles: MusicFiles { files }
