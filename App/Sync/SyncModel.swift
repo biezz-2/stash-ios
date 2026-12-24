@@ -103,7 +103,7 @@ final class SyncModel {
         guard schedule.isDue(at: now, lastSync: lastSync), now.timeIntervalSince(lastTry) > 600, !isSyncing else { return }
         if schedule.wifiOnly, await !isOnWifi() { return }
         lastTry = now
-        run(onlyPicked: false, byHand: false)
+        run(onlyPicked: false)
     }
 
     /// Stash is on the screen again. Reading the songs of what was picked ends soon after Stash is left, so what has never been read is read
@@ -142,15 +142,12 @@ final class SyncModel {
         isHeld = false
         guard isSyncing else { return run(onlyPicked: true) }
         pickedMeanwhile = true
-        // An Auto-sync that is under way now has somebody waiting for it too.
-        UIApplication.shared.isIdleTimerDisabled = true
     }
 
     /// Waits for the sync that's running, if any.
     func finish() async { await task?.value }
 
-    /// [byHand]: the listener asked for it, now or when they picked.
-    private func run(onlyPicked: Bool, byHand: Bool = true) {
+    private func run(onlyPicked: Bool) {
         guard phase == nil, let syncer else { return }
         let services = Service.allCases.compactMap { s in client(s).map { (s, $0) } }
         guard !services.isEmpty else { return }
@@ -158,7 +155,7 @@ final class SyncModel {
         progress = 0
         pickedMeanwhile = false
         // A phone that locks itself would stop the sync half a minute later. iOS heeds this only while Stash is on the screen.
-        UIApplication.shared.isIdleTimerDisabled = byHand
+        UIApplication.shared.isIdleTimerDisabled = true
         let started = Date()
         Journal.shared.note("sync", onlyPicked ? "reads the songs of what was picked" : "started")
         task = Task {

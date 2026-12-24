@@ -167,6 +167,22 @@ final class SyncModelTests: XCTestCase {
         XCTAssertEqual(again.picked.map(\.count), [1, 1])
     }
 
+    /// Auto-sync takes over what was picked and never read.
+    func testThePhoneStaysAwakeForAnAutoSyncThatReadsWhatWasPicked() async throws {
+        let before = try await reading("p")
+        before.cutOff()
+        await before.finish()
+        defaults.removeObject(forKey: "lastSync")
+        let m = model()
+        m.schedule.isOn = true
+        await m.comeBack()
+        XCTAssertTrue(m.isSyncing && UIApplication.shared.isIdleTimerDisabled)
+        await service.set(waits: false)
+        await m.finish()
+        XCTAssertEqual(m.picked.map(\.count), [1])
+        XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
+    }
+
     func testWhatCantBeReadIsntTriedEachTimeStashComesBack() async throws {
         let m = try await reading("p")
         await service.set(fails: true)
@@ -241,8 +257,9 @@ final class SyncModelTests: XCTestCase {
         XCTAssertTrue(m.schedule.isOn)
         await m.catchUp(at: tomorrow)
         XCTAssertTrue(m.isSyncing)
-        XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled, "nobody asked for it, so the phone may lock itself")
+        XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled, "a phone that locks itself would stop it")
         await m.finish()
+        XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
         let runs = await m.history()
         XCTAssertEqual(runs.map(\.outcome), [.done])
         XCTAssertEqual(runs.first?.playlists, 2)
