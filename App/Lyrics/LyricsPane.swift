@@ -145,7 +145,8 @@ private struct TimedLyrics: View {
     private static let grace = 5.0
 
     var body: some View {
-        let shown = place ?? Place()
+        // As it is now: what a task reads later can have moved on, and the next one is on its way for that.
+        let shown = place ?? Place(), now = Follow(row: place?.current, isHeld: isHeld, leftAt: leftAt)
         ScrollViewReader { list in
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 0) {
@@ -160,17 +161,17 @@ private struct TimedLyrics: View {
             }
             .safeAreaPadding(.top, look.anchor)
             .background { TimelineView(.animation(minimumInterval: 1 / 30, paused: !player.isPlaying)) { Tick(date: $0.date, rows: rows, isByWord: isByWord, place: $place) } }
-            .task(id: Follow(row: place?.current, isHeld: isHeld, leftAt: leftAt)) {
-                guard let place, !isHeld else { return }
+            .task(id: now) {
+                guard let row = now.row, !now.isHeld else { return }
                 // Opened in the middle of a song, it starts at the live line.
                 if !isPlaced {
                     isPlaced = true
-                    return list.scrollTo(place.current, anchor: .top)
+                    return list.scrollTo(row, anchor: .top)
                 }
-                let wait = Self.grace - Date().timeIntervalSince(leftAt)
+                let wait = Self.grace - Date().timeIntervalSince(now.leftAt)
                 if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
                 if Task.isCancelled { return }
-                withAnimation(reduceMotion ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.4)) { list.scrollTo(place.current, anchor: .top) }
+                withAnimation(reduceMotion ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.4)) { list.scrollTo(row, anchor: .top) }
             }
         }
     }

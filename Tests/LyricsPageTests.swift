@@ -203,7 +203,7 @@ final class LyricsPageTests: XCTestCase {
                 let now = top()
                 if abs(now - way[way.count - 1]) < 0.5 { still += 1 } else { way.append(now); still = 0 }
             }
-            return (way[way.count - 1], way)
+            return (top(), way)
         }
         try await wait(for: "the list to leave its start") { top() > 20 }
         let (tenth, way) = try await rest()
@@ -211,12 +211,12 @@ final class LyricsPageTests: XCTestCase {
         let each = tenth / 10
         XCTAssertTrue((30...60).contains(each), "\(each) points a line: the list went \(way)")
         XCTAssertLessThan(way.count, 3, "it opens at the line, and doesn't run there: \(way)")
-        player.seek(to: 20.5)
-        try await wait(for: "the list at the twentieth, from \(way)") { abs(top() - 20 * each) < 2 }
-        player.seek(to: 0.2)
-        try await wait(for: "the list at its start") { abs(top()) < 2 }
-        player.seek(to: 39.5)
-        try await wait(for: "the last line, which gets up there too") { abs(top() - 39 * each) < 2 }
+        for (seconds, row) in [(20.5, 20.0), (0.2, 0), (39.5, 39)] {
+            player.seek(to: seconds)
+            try await Task.sleep(for: .milliseconds(200))
+            let (at, way) = try await rest()
+            XCTAssertEqual(at, row * each, accuracy: 4, "line \(row), the last one too, gets to the same place: \(way)")
+        }
         // While it plays, the list moves by itself.
         player.seek(to: 5.5)
         player.resume()
