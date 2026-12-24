@@ -68,7 +68,8 @@ extension SpotifyClient {
         return Remote(found, isComplete: complete)
     }
 
-    /// A playlist's songs. Local files and podcast episodes are left out: Stash can't play them.
+    /// A playlist's songs. Local files, podcasts and audiobooks are left out: Stash can't play them. So is what Spotify sends in
+    /// place of a song it no longer has.
     public func tracks(of playlist: String) async throws -> Remote<RemoteTrack> {
         let read = try await walk(size: 100) { offset, size in
             let v: [String: Any] = ["uri": "spotify:playlist:\(playlist)", "offset": offset, "limit": size, "enableWatchFeedEntrypoint": false]
@@ -117,12 +118,14 @@ extension SpotifyClient {
         var revision: String?
         /// Holds something that should have been readable and wasn't.
         var isDamaged = false
+        /// Holds something Spotify couldn't look up this time.
+        var isUnsure = false
     }
 
     /// Reads pages until one isn't full. When the first fails there is nothing to return, so it throws; a later one leaves the
     /// result incomplete.
     private func walk<Item>(size: Int, firstMustWork: Bool = true, _ page: (Int, Int) async throws -> Page<Item>?) async throws -> Remote<Item> {
-        var result = Remote<Item>([], isComplete: true), offset = 0, raw = 0, total: Int?
+        var result = Remote<Item>([], isComplete: true), offset = 0, raw = 0, total: Int?, isUnsure = false
         while true {
             do {
                 guard let p = try await page(offset, size) else { throw ServiceProblem.unreadable }
@@ -130,6 +133,7 @@ extension SpotifyClient {
                 result.items += p.items
                 raw += p.raw
                 if p.isDamaged { result.isComplete = false }
+                if p.isUnsure { isUnsure = true }
                 if p.raw < size { break }
             } catch {
                 try Self.giveUp(on: error)
@@ -140,6 +144,12 @@ extension SpotifyClient {
             offset += size
         }
         if let total { if raw < total { result.isComplete = false } } else if raw == 0 { result.isComplete = false }
+        // What Spotify couldn't look up may be a song again next time: no revision, so the list is read again then. And it is no
+        // proof that a list is empty.
+        if isUnsure {
+            result.revision = nil
+            if result.items.isEmpty { result.isComplete = false }
+        }
         return result
     }
 
@@ -208,9 +218,11 @@ extension SpotifyClient {
         if items.isEmpty, hasErrors(json) { return nil }
         var page = Page<RemoteTrack>(items: [], raw: items.count, total: total, revision: revision)
         for item in items {
-            let data = item["itemV2"]?["data"]
-            if let t = track(data, uri: data?["uri"]?.text) { page.items.append(t) } else if !isUnplayable(data?["uri"]?.text) { page.isDamaged = true }
+            let entry = item == .null ? item : item["itemV2"], data = entry?["data"], uri = data?["uri"]?.text
+            if let t = track(data, uri: uri) { page.items.append(t) } else { leaveOut(entry, uri, of: &page) }
         }
+        // Items that are missing together with an error: part of the page failed.
+        if page.isUnsure, hasErrors(json) { page.isDamaged = true }
         return page
     }
 
@@ -221,20 +233,37 @@ extension SpotifyClient {
         var page = Page<RemoteTrack>(items: [], raw: items.count, total: list["totalCount"]?.number.map { Int($0) })
         let dates = AddedDates()
         for item in items {
-            let data = item["track"]?["data"] ?? item["item"]?["data"] ?? item["itemV2"]?["data"]
-            let uri = data?["uri"]?.text ?? item["track"]?["_uri"]?.text
+            let entry = item == .null ? item : item["track"] ?? item["item"] ?? item["itemV2"]
+            let data = entry?["data"], uri = data?["uri"]?.text ?? entry?["_uri"]?.text
             if var t = track(data, uri: uri) {
                 t.addedAt = dates.read(item["addedAt"]?["isoString"] ?? item["addedAt"] ?? item["added_at"])
                 page.items.append(t)
-            } else if !isUnplayable(uri) { page.isDamaged = true }
+            } else { leaveOut(entry, uri, of: &page) }
         }
+        if page.isUnsure, hasErrors(json) { page.isDamaged = true }
         return page
     }
 
-    private static func isUnplayable(_ uri: String?) -> Bool { uri.map { $0.hasPrefix("spotify:local:") || $0.hasPrefix("spotify:episode:") } ?? false }
+    /// What Spotify's own player leaves out of a list too: what isn't a song, and what it sends for a song it no longer has or doesn't
+    /// show in this country.
+    private static let notSongs: Set<String> = [
+        "LocalTrackResponseWrapper", "EpisodeOrChapterResponseWrapper", "PodcastOrAudiobookResponseWrapper", "LocalTrack", "Episode",
+        "Chapter", "Podcast", "Audiobook", "NotFound", "RestrictedContent",
+    ]
+
+    /// Files an item that isn't a song Stash can read. Only one in a shape Stash doesn't know makes the page damaged.
+    private static func leaveOut(_ entry: JSON?, _ uri: String?, of page: inout Page<RemoteTrack>) {
+        let data = entry?["data"], type = data?["__typename"]?.text
+        if let uri, uri.hasPrefix("spotify:local:") || uri.hasPrefix("spotify:episode:") { return }
+        if [type, entry?["__typename"]?.text].contains(where: { $0.map(notSongs.contains) ?? false }) { return }
+        // A failed look-up, or nothing at all where the song should be.
+        if type == "GenericError" || (entry != nil && [nil, .null, .object([:])].contains(data)) { page.isUnsure = true } else { page.isDamaged = true }
+    }
 
     private static func track(_ data: JSON?, uri: String?) -> RemoteTrack? {
         guard let data, let uri, uri.hasPrefix("spotify:track:") else { return nil }
+        // A song Spotify no longer has can still come with its address: without this it would be filed as "Unknown".
+        if let type = data["__typename"]?.text, type != "Track" { return nil }
         let album = data["albumOfTrack"]
         let length = data["trackDuration"]?["totalMilliseconds"]?.number ?? data["duration"]?["totalMilliseconds"]?.number
         return RemoteTrack(id: String(uri.dropFirst(14)), title: data["name"]?.text ?? "Unknown",
