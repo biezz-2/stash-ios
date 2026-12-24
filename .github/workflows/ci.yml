@@ -10,6 +10,9 @@ on:
         description: Photograph the screens too (twenty minutes more)
         type: boolean
         default: true
+      only:
+        description: One class of tests, such as LyricsPageTests, instead of all
+        type: string
 
 permissions:
   contents: read
@@ -49,10 +52,12 @@ jobs:
           xcodebuild -project Stash.xcodeproj -scheme Stash -configuration Debug -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 CODE_SIGN_IDENTITY=- build-for-testing | grep -E 'error:|warning: .*\.swift|\.swift:.*warning:|BUILD|\*\*' | sort -u | tail -80
       - name: Tests in the simulator
+        env:
+          ONLY: ${{ inputs.only }}
         run: |
           PHONE=$(xcrun simctl list devices available | grep -E '^ +iPhone' | head -1 | grep -oE '[0-9A-F-]{36}')
           xcodebuild -project Stash.xcodeproj -scheme Stash -configuration Debug -destination "id=$PHONE" -derivedDataPath build \
-            ARCHS=arm64 CODE_SIGN_IDENTITY=- -parallel-testing-enabled NO test-without-building > tests.log || failed=1
+            ARCHS=arm64 CODE_SIGN_IDENTITY=- -parallel-testing-enabled NO ${ONLY:+"-only-testing:StashTests/$ONLY"} test-without-building > tests.log || failed=1
           grep -E "error:|Executed|TEST|crash" tests.log | grep -v ProcessSuspension | tail -60
           exit ${failed:-0}
       - name: Screenshots
