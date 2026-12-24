@@ -286,7 +286,7 @@ enum DebugLaunch {
         let files = (try? FileManager.default.contentsOfDirectory(at: .documentsDirectory.appending(path: "Demo"), includingPropertiesForKeys: nil)) ?? []
         if library.tracks.isEmpty {
             await library.add(files.sorted { $0.lastPathComponent < $1.lastPathComponent })
-            for t in library.tracks.prefix(2) { library.toggleLike(t.id) }
+            for t in library.tracks.prefix(2) { library.toggleLike(t) }
         }
         player.play(library.tracks, from: 1)
         player.seek(to: player.duration * 0.4)
@@ -295,7 +295,7 @@ enum DebugLaunch {
         guard UserDefaults.standard.string(forKey: "home") == "full" else { return }
         await sync.load()
         await sync.pick(sync.playlists.filter { $0.kind == .mix && !$0.isOn }.map(\.id), true)
-        if !library.tracks.contains(where: \.isLiked) { for t in library.tracks.prefix(2) { library.toggleLike(t.id) } }
+        if !library.tracks.contains(where: \.isLiked) { for t in library.tracks.prefix(2) { library.toggleLike(t) } }
     }
 }
 #endif
