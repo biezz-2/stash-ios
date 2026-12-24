@@ -18,8 +18,10 @@ struct HomePage: View {
 
     var body: some View {
         let picked = sync.picked
-        let playlists = picked.filter { $0.kind != .mix }
-        let liked = library.tracks.filter(\.isLiked).count
+        let playlists = picked.filter { $0.kind == .playlist }
+        // One card for all liked songs, as on Android: it opens the Library's Liked list, which has the services' too.
+        let likes = Set(sync.serviceLikes), liked = library.tracks.filter { $0.isLiked || likes.contains($0.id) }.count
+        let hasLiked = liked > 0 || picked.contains { $0.kind == .liked }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 Image("Wordmark").resizable().scaledToFit().frame(height: 37)
@@ -29,9 +31,9 @@ struct HomePage: View {
                     .padding(.horizontal, 20)
                     .padding(.vertical, 16)
                 if picked.isEmpty && liked == 0 { personalize }
-                if !playlists.isEmpty || liked > 0 {
+                if !playlists.isEmpty || hasLiked {
                     HomeRail(title: "Your playlists") {
-                        if liked > 0 { Button { library.show = .liked; openTab(.library) } label: { LikedCard(count: liked) } }
+                        if hasLiked { Button { library.show = .liked; openTab(.library) } label: { LikedCard(count: liked) } }
                         ForEach(playlists.prefix(Self.railLimit)) { p in Button { opened = p } label: { HomeCard(playlist: p) } }
                     }
                 }

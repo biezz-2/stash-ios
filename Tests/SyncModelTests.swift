@@ -16,7 +16,7 @@ private actor PretendLibrary: MusicService {
         return Remote(["p", "q"].map { RemotePlaylist(id: $0, name: $0, count: 9) }, isComplete: true)
     }
     func mixes() -> Remote<RemotePlaylist> { Remote([], isComplete: true) }
-    func likedSongs() -> Remote<RemoteTrack> { Remote([], isComplete: true) }
+    func likedSongs() -> Remote<RemoteTrack> { Remote([RemoteTrack(id: "l", title: "L", artists: ["A"], durationMs: 200_000)], isComplete: true) }
     func tracks(of playlist: String) async throws -> Remote<RemoteTrack> {
         read.append(playlist)
         while waits { try await Task.sleep(for: .milliseconds(10)) }
@@ -76,6 +76,23 @@ final class SyncModelTests: XCTestCase {
         XCTAssertEqual(again.lastSync?.timeIntervalSince1970 ?? 0, m.lastSync?.timeIntervalSince1970 ?? 1, accuracy: 0.01)
         let songs = await again.songs(in: q)
         XCTAssertEqual(songs.map(\.song.id), ["sq"])
+    }
+
+    /// Library's Liked list shows them.
+    func testAServicesLikedSongsAreKnownOnceTheyAreHere() async throws {
+        let path = folder.appending(path: "library.db").path(percentEncoded: false), m = model()
+        m.start()
+        await m.finish()
+        await m.pick([try id("liked", m)], true)
+        await m.finish()
+        XCTAssertEqual(m.picked.map(\.count), [1])
+        XCTAssertEqual(m.serviceLikes, [])
+        let track = try LibraryStore(path: path).add(Track(title: "L", artist: "A", durationMs: 200_000, fileName: "l.m4a", format: "AAC"))
+        // Found on this phone, instead of downloaded.
+        let next = try await DownloadQueue(path: path).next()
+        XCTAssertNil(next)
+        await m.load()
+        XCTAssertEqual(m.serviceLikes, [track.id])
     }
 
     func testPickingWhileOneIsBeingRead() async throws {

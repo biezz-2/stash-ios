@@ -16,13 +16,15 @@ public struct SoundFile: Equatable, Sendable {
     }
 }
 
-/// Why a song has no file to download. Only `busy` passes by itself.
+/// Why a song has no file to download. Only the last two pass by themselves.
 public enum SoundProblem: Error, Equatable, Sendable {
     /// Nothing on YouTube Music is surely this song.
     case noMatch
     /// YouTube won't play it, in its own words.
     case refused(String)
-    /// YouTube asked Stash to slow down, or whether it is a bot.
+    /// YouTube asks whether Stash is a bot. It asks that of some songs, on some networks, while others play there.
+    case botCheck
+    /// YouTube asked Stash to slow down, and is left alone for now.
     case busy
 }
 
@@ -35,6 +37,8 @@ public actor YouTubeSound {
     /// The app that last gave a file goes first.
     private var first = 0
     private var quietUntil = Date.distantPast
+    /// How many songs in a row every app was asked whether it is a bot.
+    private var botChecks = 0
 
     public init(send: @escaping Send, now: @escaping @Sendable () -> Date = { Date() }) {
         self.send = send
@@ -56,7 +60,7 @@ public actor YouTubeSound {
 
     /// The best AAC file of a video: the kind iOS plays.
     public func file(of video: String) async throws -> SoundFile {
-        var refusal: String?, botChecks = 0, failure: (any Error)?
+        var refusal: String?, asBot = 0, failure: (any Error)?
         for n in [first] + Self.apps.indices.filter({ $0 != first }) {
             let answer: JSON
             do {
@@ -64,7 +68,7 @@ public actor YouTubeSound {
             } catch let error as ServiceProblem { failure = error; continue }
             let status = answer["playabilityStatus"], why = status?["reason"]?.text ?? ""
             if status?["status"]?.text != "OK" {
-                if why.lowercased().contains("not a bot") { botChecks += 1; continue }
+                if why.lowercased().contains("not a bot") { asBot += 1; continue }
                 // The video is gone: the next app would hear the same.
                 if status?["status"]?.text == "ERROR" { throw SoundProblem.refused(why) }
                 refusal = refusal ?? why
@@ -72,11 +76,14 @@ public actor YouTubeSound {
             }
             guard let file = Self.best(answer), try await givesItsEnd(file) else { continue }
             first = n
+            botChecks = 0
             return file
         }
-        if botChecks == Self.apps.count {
-            quietUntil = now().addingTimeInterval(240)
-            throw SoundProblem.busy
+        if asBot == Self.apps.count {
+            // The next song may well play. After three in a row YouTube is left alone for four minutes.
+            botChecks += 1
+            if botChecks == 3 { (botChecks, quietUntil) = (0, now().addingTimeInterval(240)) }
+            throw SoundProblem.botCheck
         }
         if let refusal { throw SoundProblem.refused(refusal) }
         throw failure ?? SoundProblem.refused("")

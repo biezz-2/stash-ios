@@ -18,6 +18,10 @@ extension LibraryStore {
         "CREATE TABLE left_out (song_id INTEGER PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE, detail TEXT, at REAL NOT NULL)",
         "ALTER TABLE songs ADD COLUMN downloaded_at REAL",
     ]
+    static let lostSchema = [
+        // Downloaded songs whose file is gone (see `wantAgain`), with what goes back to them when it has come in again.
+        "CREATE TABLE lost (song_id INTEGER PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE, added_at REAL NOT NULL, liked_at REAL, play_count INTEGER NOT NULL)",
+    ]
 
     private static let wanted = """
         FROM songs s JOIN playlist_songs l ON l.song_id = s.id JOIN playlists p ON p.id = l.playlist_id
@@ -53,13 +57,46 @@ extension LibraryStore {
         return SyncedSong(id: r.int(0), service: r.text(1) ?? "", song: song, trackID: r.real(10).map { Int64($0) })
     }
 
-    /// Says that [song] is the file [track], which was here already.
-    func link(_ song: Int64, to track: Int64) throws { try db.run("UPDATE songs SET track_id = ? WHERE id = ?", [.int(track), .int(song)]) }
+    /// Says that [song] is the file [track], which was here already: that one wasn't downloaded for it.
+    func link(_ song: Int64, to track: Int64) throws { try db.run("UPDATE songs SET track_id = ?, downloaded_at = NULL WHERE id = ?", [.int(track), .int(song)]) }
+
+    /// The files that downloads brought in, not the listener's own: these can come in again, so the iPhone's backup leaves them out.
+    public func downloadedFiles() throws -> Set<String> {
+        Set(try db.query("SELECT t.file_name FROM tracks t JOIN songs s ON s.track_id = t.id WHERE s.downloaded_at IS NOT NULL") { $0.text(0) ?? "" })
+    }
+
+    /// Downloaded [files] that aren't here any more, as on a phone restored from its backup: their songs wait for their download again.
+    /// What the listener made of them (liked, played) is kept for then.
+    public func wantAgain(_ files: Set<String>) throws {
+        guard !files.isEmpty else { return }
+        try db.transaction {
+            for file in files {
+                let songs = try db.query("SELECT s.id FROM songs s JOIN tracks t ON t.id = s.track_id WHERE t.file_name = ?", [.text(file)]) { $0.int(0) }
+                try db.run("""
+                    INSERT OR REPLACE INTO lost (song_id, added_at, liked_at, play_count)
+                    SELECT s.id, t.added_at, t.liked_at, t.play_count FROM songs s JOIN tracks t ON t.id = s.track_id WHERE t.file_name = ?
+                    """, [.text(file)])
+                try db.run("DELETE FROM tracks WHERE file_name = ?", [.text(file)])
+                // Its playlist may have changed since, or isn't kept any more: the song is wanted by itself then.
+                let isKept = try songs.contains { song in
+                    try !db.query("SELECT 1 FROM playlist_songs l JOIN playlists p ON p.id = l.playlist_id WHERE l.song_id = ? AND p.is_on = 1 AND p.is_gone = 0", [.int(song)]) { $0.int(0) }.isEmpty
+                }
+                if !isKept, let song = songs.first { try want([song], at: Date()) }
+            }
+        }
+    }
 
     /// Adds the file downloaded for [song]. Nil when the song has left the library meanwhile, or has its file already.
     func finish(_ song: Int64, with track: Track, at date: Date) throws -> Track? {
         try db.transaction {
             guard try db.query("SELECT 1 FROM songs WHERE id = ? AND track_id IS NULL", [.int(song)], { $0.int(0) }).first != nil else { return nil }
+            var track = track
+            _ = try db.query("SELECT added_at, liked_at, play_count FROM lost WHERE song_id = ?", [.int(song)]) { r in
+                track.addedAt = Date(timeIntervalSince1970: r.real(0) ?? 0)
+                track.likedAt = r.real(1).map(Date.init(timeIntervalSince1970:))
+                track.playCount = Int(r.int(2))
+            }
+            try db.run("DELETE FROM lost WHERE song_id = ?", [.int(song)])
             let added = try add(track)
             try db.run("UPDATE songs SET track_id = ?, downloaded_at = ? WHERE id = ?", [.int(added.id), .real(date.timeIntervalSince1970), .int(song)])
             return added
@@ -89,6 +126,10 @@ public actor DownloadQueue {
     private var here: SongsHere?
     /// Handed out by `next`, and neither finished nor given back.
     private var busy = Set<Int64>()
+    /// Given back until the next `lookAgain`.
+    private var aside = Set<Int64>()
+    /// How often YouTube has refused a song. Such songs go behind the others, the least refused first.
+    private var refused: [Int64: Int] = [:]
 
     public init(path: String, now: @escaping @Sendable () -> Date = { Date() }) throws {
         store = try LibraryStore(path: path)
@@ -96,18 +137,29 @@ public actor DownloadQueue {
     }
 
     /// The songs waiting, without those being downloaded.
-    public func waiting(limit: Int = 100) throws -> [Download] { try store.waiting(limit: limit + busy.count).filter { !busy.contains($0.id) } }
+    public func waiting(limit: Int = 100) throws -> [Download] { Array(try line(limit).prefix(limit)) }
+
+    /// The queue without the songs being downloaded: its first [count], or more.
+    private func line(_ count: Int) throws -> [Download] {
+        let found = try store.waiting(limit: count + busy.count + refused.count).filter { !busy.contains($0.id) }
+        return found.filter { refused[$0.id] == nil } + found.filter { refused[$0.id] != nil }.sorted { refused[$0.id, default: 0] < refused[$1.id, default: 0] }
+    }
+
     public func ended(limit: Int = 100) throws -> [Download] { try store.ended(limit: limit) }
     /// `waiting` counts those being downloaded too.
     public func counts() throws -> (waiting: Int, failed: Int) { (try store.waitingCount(), try store.failedCount()) }
 
-    /// Forgets which songs are here: call it before a run, as songs come and go outside the downloads.
-    public func lookAgain() { here = nil }
+    /// Forgets which songs are here: call it before a run, as songs come and go outside the downloads. [all]: the songs set aside are
+    /// handed out again too.
+    public func lookAgain(all: Bool = true) {
+        here = nil
+        if all { aside = [] }
+    }
 
     /// The next song to download: each is handed out once, until it is finished or given back. Those found on this phone already are
     /// linked on the way, not downloaded.
     public func next() throws -> Download? {
-        while let found = try store.waiting(limit: busy.count + 1).first(where: { !busy.contains($0.id) }) {
+        while let found = try line(aside.count + 1).first(where: { !aside.contains($0.id) }) {
             if here == nil { here = SongsHere(try store.tracks()) }
             guard let track = here?.find(found.song.song) else {
                 busy.insert(found.id)
@@ -121,8 +173,28 @@ public actor DownloadQueue {
     /// Gives a song back unfinished: it waits again.
     public func release(_ song: Int64) { busy.remove(song) }
 
+    /// Gives a song back that YouTube has no answer for now: it isn't handed out again before the next `lookAgain`. Returns how often
+    /// YouTube has [refused] it.
+    @discardableResult
+    public func setAside(_ song: Int64, refused isRefused: Bool = false) -> Int {
+        busy.remove(song)
+        aside.insert(song)
+        if isRefused { refused[song, default: 0] += 1 }
+        return refused[song] ?? 0
+    }
+
+    /// Sets all of these aside: they would only hear the same.
+    public func passOver(_ songs: some Collection<Int64> & Sendable) { aside.formUnion(songs) }
+
+    public var hasAside: Bool { !aside.isEmpty }
+
+    private func forget(_ song: Int64) {
+        aside.remove(song)
+        refused[song] = nil
+    }
+
     public func finish(_ song: Int64, with track: Track) throws -> Track? {
-        defer { busy.remove(song) }
+        defer { busy.remove(song); forget(song) }
         let added = try store.finish(song, with: track, at: now())
         if let added { here?.add(added) }
         return added
@@ -130,9 +202,16 @@ public actor DownloadQueue {
 
     public func fail(_ song: Int64, because reason: String) throws {
         busy.remove(song)
+        forget(song)
         try store.leaveOut(song, because: reason, at: now())
     }
-    public func cancel(_ song: Int64) throws { try store.leaveOut(song, because: nil, at: now()) }
-    public func cancelAll() throws { try store.leaveOutWaiting(at: now()) }
+    public func cancel(_ song: Int64) throws {
+        forget(song)
+        try store.leaveOut(song, because: nil, at: now())
+    }
+    public func cancelAll() throws {
+        (aside, refused) = ([], [:])
+        try store.leaveOutWaiting(at: now())
+    }
     public func retry(_ song: Int64? = nil) throws { try store.retry(song) }
 }

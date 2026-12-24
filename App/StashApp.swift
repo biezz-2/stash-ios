@@ -141,15 +141,17 @@ enum DebugLaunch {
     }
 
     /// `-lossless YES`: a Stash Tidal that has no song, with some of today's allowance used. `-lossless spent`: with all of it used.
+    /// `-lossless busy`: one that is too busy.
     static func lossless() -> Lossless? {
         guard let how = UserDefaults.standard.string(forKey: "lossless") else { return nil }
         let isSpent = how == "spent"
         // At the next full hour, so the screenshots say a whole one.
         let resets = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 / 3600).rounded(.up) * 3600 + 3600)
-        return Lossless(find: { song in isSpent ? TidalTrack(id: "td:1", song: song, best: "lossless") : nil },
-                        sound: { _, _ in throw TidalProblem.spent(until: resets) },
-                        pieces: { _ in "" },
-                        allowance: { _ in Allowance(used: isSpent ? 300 : 212, limit: 300, resetsAt: resets) })
+        return Lossless(find: { song in
+            if how == "busy" { throw TidalProblem.busy(seconds: 240) }
+            return isSpent ? TidalTrack(id: "td:1", song: song, best: "lossless") : nil
+        }, sound: { _, _ in throw TidalProblem.spent(until: resets) }, pieces: { _ in "" },
+           allowance: { _ in Allowance(used: isSpent ? 300 : 212, limit: 300, resetsAt: resets) })
     }
 
     /// A made-up catalogue: no screenshot may ask the real YouTube.
@@ -180,14 +182,16 @@ enum DebugLaunch {
         })
     }
 
-    /// Downloads that ask nobody: four songs come in, one can't be found, and the rest stay partway.
+    /// Downloads that ask nobody: four songs come in, one can't be found, and the rest stay partway. Liked songs come in.
     static func downloads(_ library: Library, _ settings: DownloadSettings) -> Downloads? {
         // Every screenshot names its tab. None of them may look for the made-up songs on the real YouTube.
         guard UserDefaults.standard.string(forKey: "tab") != nil else { return nil }
         let comesIn = pretend != nil
-        return Downloads(library: library, settings: settings, sound: { song in
+        let downloads = Downloads(library: library, settings: settings, sound: { song in
+            // `-youtube busy`: YouTube asks to wait.
+            if UserDefaults.standard.string(forKey: "youtube") == "busy" { throw SoundProblem.busy }
             if song.song.id.hasSuffix("3") { throw SoundProblem.noMatch }
-            return SoundFile(url: URL(string: "https://stash.invalid/\(song.id)")!, length: nil)
+            return SoundFile(url: URL(string: "https://stash.invalid/\(song.song.id.hasPrefix("liked") ? 1 : song.id)")!, length: nil)
         }, fetch: { request, progress in
             await progress(0.4)
             if !comesIn || (Int(request.url!.lastPathComponent) ?? 9) > 5 { try await Task.sleep(for: .seconds(600)) }
@@ -198,6 +202,9 @@ enum DebugLaunch {
             try AVAudioFile(forWriting: file, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1]).write(from: silence)
             return file
         }, watchesNetwork: false)
+        // `-metered YES`: the phone is on mobile data.
+        if UserDefaults.standard.bool(forKey: "metered") { downloads.changed(to: .metered) }
+        return downloads
     }
 
     private static func pretendSync(_ sync: SyncModel) async {
@@ -205,6 +212,8 @@ enum DebugLaunch {
         sync.start()
         if how == "slow" { try? await Task.sleep(for: .seconds(1)) } else { await sync.finish() }
         if sync.picked.isEmpty { await sync.pick(sync.playlists(of: .spotify).filter { $0.kind == .playlist }.prefix(3).map(\.id), true) }
+        // `-likes YES`: Spotify's liked songs are kept too.
+        if UserDefaults.standard.bool(forKey: "likes") { await sync.pick(sync.playlists(of: .spotify).filter { $0.kind == .liked }.map(\.id), true) }
     }
 
     static func run(_ library: Library, _ player: Player, _ sync: SyncModel) async {

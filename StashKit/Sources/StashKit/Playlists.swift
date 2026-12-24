@@ -52,6 +52,14 @@ extension LibraryStore {
             """, [.int(playlist)]) { Self.syncedSong($0) }
     }
 
+    /// The songs here from the liked songs kept of a service, in the service's order: `Track` ids.
+    public func serviceLikes() throws -> [Int64] {
+        try db.query("""
+            SELECT s.track_id FROM playlists p JOIN playlist_songs l ON l.playlist_id = p.id JOIN songs s ON s.id = l.song_id
+            WHERE p.kind = 'liked' AND p.is_on = 1 AND p.is_gone = 0 AND s.track_id IS NOT NULL ORDER BY p.service, l.position
+            """) { $0.int(0) }
+    }
+
     /// Switched on again, its songs that failed or were taken off the phone are wanted again.
     public func setOn(_ playlist: Int64, _ on: Bool) throws {
         try db.run("UPDATE playlists SET is_on = ? WHERE id = ?", [.int(on ? 1 : 0), .int(playlist)])

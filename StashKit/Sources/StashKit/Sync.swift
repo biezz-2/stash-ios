@@ -50,6 +50,7 @@ public actor Syncer {
 
     public func playlists() throws -> [Playlist] { try store.playlists() }
     public func songs(in playlist: Int64) throws -> [SyncedSong] { try store.songs(in: playlist) }
+    public func serviceLikes() throws -> [Int64] { try store.serviceLikes() }
     public func setOn(_ playlists: [Int64], _ on: Bool) throws { for p in playlists { try store.setOn(p, on) } }
 
     public func runs() throws -> [SyncRun] { try store.runs() }

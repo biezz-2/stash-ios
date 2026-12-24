@@ -38,6 +38,26 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(songs.byAlbum().map(\.name), ["A", "B", "B"])
     }
 
+    func testLikedSongsAreThoseLikedHereThenTheServices() throws {
+        let store = try LibraryStore(path: path())
+        var ids: [String: Int64] = [:]
+        for name in ["a", "b", "c", "d"] {
+            ids[name] = try store.add(Track(title: name, artist: "A", durationMs: 200_000, fileName: name + ".flac", format: "FLAC")).id
+        }
+        try store.list(Remote([RemotePlaylist(id: "liked", name: "Liked Songs")], isComplete: true), kind: .liked, of: "spotify", at: Date())
+        try store.list(Remote([RemotePlaylist(id: "p", name: "P")], isComplete: true), kind: .playlist, of: "spotify", at: Date())
+        for (playlist, names) in zip(try store.playlists(), [["c", "x", "b", "a"], ["d"]]) {
+            try store.fill(playlist, with: Remote(names.map { RemoteTrack(id: $0, title: $0, artists: ["A"], durationMs: 200_000) }, isComplete: true), at: Date())
+            for song in try store.songs(in: playlist.id) { if let track = ids[song.song.id] { try store.link(song.id, to: track) } }
+        }
+        try store.setLiked(XCTUnwrap(ids["b"]), at: Date(timeIntervalSince1970: 1))
+        try store.setLiked(XCTUnwrap(ids["d"]), at: Date(timeIntervalSince1970: 2))
+        func liked() throws -> [String] { try store.tracks().liked(and: store.serviceLikes()).map(\.title) }
+        XCTAssertEqual(try liked(), ["d", "b"], "the service's aren't kept on this phone")
+        try store.setOn(XCTUnwrap(store.playlists().first).id, true)
+        XCTAssertEqual(try liked(), ["d", "b", "c", "a"], "each once, and none that isn't here yet")
+    }
+
     /// The largest library anyone has reported on Android. Prints its times; fails only when something is far off.
     func testALibraryOf66703Songs() throws {
         func time<T>(_ what: String, _ work: () throws -> T) rethrows -> T {

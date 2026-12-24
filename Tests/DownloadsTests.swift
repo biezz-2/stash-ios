@@ -213,6 +213,43 @@ final class DownloadsTests: XCTestCase {
         XCTAssertEqual(library.tracks.count, 2)
     }
 
+    /// What was downloaded can come in again: the iPhone's backup leaves it out, or it fills the listener's iCloud. What only the listener
+    /// has stays in it.
+    func testOnlyDownloadedSongsStayOutOfTheIPhonesBackup() async throws {
+        func isLeftOut(_ url: URL) throws -> Bool { try URL(filePath: url.path(percentEncoded: false)).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true }
+        try await keep(["a"])
+        let downloads = downloads()
+        downloads.start()
+        await downloads.finish()
+        await library.add([net.file])
+        let song = try XCTUnwrap(library.tracks.first { $0.title == "Song a" }), own = try XCTUnwrap(library.tracks.first { $0.title != "Song a" })
+        XCTAssertTrue(try isLeftOut(library.fileURL(song)))
+        XCTAssertFalse(try isLeftOut(library.fileURL(own)))
+        XCTAssertFalse(try isLeftOut(library.folder.appending(path: "library.db")))
+
+        // One that was downloaded before Stash did this is marked when the app opens.
+        var file = library.fileURL(song), before = URLResourceValues()
+        before.isExcludedFromBackup = false
+        try file.setResourceValues(before)
+        XCTAssertFalse(try isLeftOut(library.fileURL(song)))
+        library = Library(folder: library.folder)
+        try await wait(for: "the file to be marked") { (try? isLeftOut(library.fileURL(song))) == true }
+        XCTAssertFalse(try isLeftOut(library.fileURL(own)))
+
+        // A phone restored from its backup has the list of songs, but not this file: the song comes in again, and is still liked.
+        library.toggleLike(song.id)
+        try FileManager.default.removeItem(at: library.fileURL(song))
+        library = Library(folder: library.folder)
+        XCTAssertNil(library.message)
+        XCTAssertEqual(library.tracks.map(\.id), [own.id])
+        let again = self.downloads()
+        again.start()
+        await again.finish()
+        let back = try XCTUnwrap(library.tracks.first { $0.title == "Song a" })
+        XCTAssertTrue(back.isLiked)
+        XCTAssertNoThrow(try AVAudioFile(forReading: library.fileURL(back)))
+    }
+
     /// The real downloader, with a file for the network.
     func testTheFetcherBringsFilesAndLetsGo() async throws {
         let fetcher = Fetcher(.ephemeral), source = net.file

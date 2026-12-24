@@ -343,6 +343,13 @@ final class StashTidalTests: XCTestCase {
         await serve()
         await stash.remove("tidal.example/v1/tok/manifest.json")
         await assertThrows(URLError(.cannotConnectToHost)) { _ = try await self.tidal().sound(of: "td:5", DownloadChoice()) }
+        // Nor is one in trouble, or a config that Stash's servers can't give just now.
+        await stash.set("tidal.example/v1/tok/manifest.json", .init(status: 520, body: ""))
+        await assertThrows(ServiceProblem.refused(520)) { _ = try await self.tidal().sound(of: "td:5", DownloadChoice()) }
+        kept.keep(nil)
+        await stash.set("config.json", .init(status: 500, body: ""))
+        await assertThrows(ServiceProblem.refused(500)) { _ = try await self.tidal().sound(of: "td:5", DownloadChoice()) }
+        await serve()
         await stash.set("tidal.example/v1/tok/manifest.json", .init(body: #"{"id":"tidal","resources":["search"]}"#))
         await assertThrows(TidalProblem.off) { _ = try await self.tidal().sound(of: "td:5", DownloadChoice()) }
     }

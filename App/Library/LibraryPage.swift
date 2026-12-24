@@ -44,14 +44,14 @@ struct LibraryPage: View {
         init(_ want: Wanted) {
             let found = want.tracks.matching(want.query)
             songs = found.sorted(by: want.sort)
-            liked = found.filter(\.isLiked).sorted { ($0.likedAt ?? .distantPast) > ($1.likedAt ?? .distantPast) }
+            liked = found.liked(and: want.serviceLikes)
             recent = want.query.isEmpty ? Array(want.tracks.prefix(12)) : []
             artists = found.byArtist()
             albums = found.byAlbum()
         }
     }
 
-    private struct Wanted: Equatable, Sendable { let tracks: [Track]; let query: String; let sort: SongSort }
+    private struct Wanted: Equatable, Sendable { let tracks: [Track]; let serviceLikes: [Int64]; let query: String; let sort: SongSort }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -61,9 +61,9 @@ struct LibraryPage: View {
             chips
             if let lists { list(lists) } else { Spacer() }
         }
-        .task(id: Wanted(tracks: library.tracks, query: query, sort: sort)) {
+        .task(id: Wanted(tracks: library.tracks, serviceLikes: sync.serviceLikes, query: query, sort: sort)) {
             // Off the main thread: a library of tens of thousands takes long enough to make typing stutter.
-            let want = Wanted(tracks: library.tracks, query: query, sort: sort)
+            let want = Wanted(tracks: library.tracks, serviceLikes: sync.serviceLikes, query: query, sort: sort)
             let made = await Task.detached(priority: .userInitiated) { Lists(want) }.value
             guard !Task.isCancelled else { return }
             lists = made
@@ -195,7 +195,10 @@ struct LibraryPage: View {
                 .stashList()
             }
         case .liked:
-            if lists.liked.isEmpty { nothing("No liked songs yet", "Songs you like show up here.") } else {
+            if lists.liked.isEmpty {
+                let isComing = sync.picked.contains { $0.kind == .liked }
+                nothing("No liked songs yet", isComing ? "Your liked songs show up here once they're downloaded." : "Songs you like show up here.")
+            } else {
                 List { songRows(lists.liked) }.stashList()
             }
         case .playlists: playlists

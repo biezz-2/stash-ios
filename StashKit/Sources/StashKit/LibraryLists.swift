@@ -32,6 +32,14 @@ public extension Sequence where Element == Track {
         }
     }
 
+    /// The songs liked in Stash, the latest first, then those liked on a service (`serviceLikes`): each once, as on Android's Liked tab.
+    func liked(and serviceLikes: [Int64]) -> [Track] {
+        let own = filter(\.isLiked).sorted { ($0.likedAt ?? .distantPast) > ($1.likedAt ?? .distantPast) }
+        let all = Dictionary(map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var listed = Set(own.map(\.id))
+        return own + serviceLikes.filter { listed.insert($0).inserted }.compactMap { all[$0] }
+    }
+
     func byArtist() -> [SongGroup] {
         groups(key: { fold($0.artist) }).map { SongGroup(id: $0.0, name: $0.1[0].artist, artist: nil, tracks: $0.1) }
     }

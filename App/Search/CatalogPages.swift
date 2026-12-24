@@ -72,6 +72,8 @@ struct AlbumView: View {
         let missing = page.songs.filter { song in
             switch standing[song.id] { case nil, .failed: true; default: false }
         }
+        // On mobile data, for one, nothing is being downloaded.
+        let onTheWay = downloads.held ?? "Downloading \(wanted - here) of \(page.songs.count)"
         return VStack(spacing: 6) {
             RemoteCover(url: page.album.cover, corner: 14, size: 220).frame(width: 220, height: 220).padding(.bottom, 10)
             Text(page.album.title).stashFont(.title).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
@@ -87,9 +89,11 @@ struct AlbumView: View {
             Text([page.album.kind ?? "Album", page.album.year ?? "", (page.length ?? "").replacingOccurrences(of: " \u{2022} ", with: " · ")].filter { !$0.isEmpty }.joined(separator: " · "))
                 .stashFont(.bodySmall).foregroundStyle(Color(palette.textSecondary))
             Button { downloads.pick(missing) } label: {
-                Label(missing.isEmpty ? (here == page.songs.count ? "Downloaded" : "Downloading \(wanted - here) of \(page.songs.count)") : (wanted == 0 ? "Download all" : "Download the rest"),
+                Label(missing.isEmpty ? (here == page.songs.count ? "Downloaded" : onTheWay) : (wanted == 0 ? "Download all" : "Download the rest"),
                       systemImage: missing.isEmpty && here == page.songs.count ? "checkmark" : "arrow.down")
                     .stashFont(.bodyStrong)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity)
                     .frame(height: 48)
                     .foregroundStyle(missing.isEmpty ? Color(palette.textSecondary) : Color(palette.onAccent))
