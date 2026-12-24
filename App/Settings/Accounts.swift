@@ -110,7 +110,7 @@ final class Accounts {
             var who = AccountProfile(id: "", name: "")
             do { who = try await client.profile() } catch {
                 // Spotify took the sign-in and only couldn't say whose it is: it is kept, as on Android, and `check` asks again.
-                throw error
+                guard await client.isSignedIn else { throw error }
             }
             if let old = signIns[service]?.profile, !old.id.isEmpty, !who.id.isEmpty, !old.isSameAccount(as: who) {
                 problem = Problem(title: "That's a different account", message: "Stash is connected to \(service.name) as \(old.name), but you signed in as \(who.name). Nothing was changed. To switch, disconnect \(old.name) first.")
@@ -162,7 +162,8 @@ final class Accounts {
     /// The service, signed in: the same one each time. Nil when it isn't connected, or its sign-in no longer works.
     func client(_ service: Service) -> (any MusicService)? {
         guard let signIn = signIns[service], !signIn.expired else { return nil }
-        return try? make(service, signIn.secret)
+        if clients[service] == nil { clients[service] = try? make(service, signIn.secret) }
+        return clients[service]
     }
 
     private func keep(_ signIn: SignIn, for service: Service) throws {

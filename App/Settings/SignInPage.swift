@@ -120,7 +120,7 @@ struct SignInWeb: UIViewRepresentable {
 
         /// Keeps the sign-in on this page. An address the YouTube app has claimed would open in that app otherwise, as the ones YouTube goes
         /// on to after its cookie question and after Google's password do.
-        func takenOut(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
             decisionHandler(Self.policy(for: action.request.url))
         }
 
