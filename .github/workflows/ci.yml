@@ -47,7 +47,7 @@ jobs:
           set -o pipefail
           PHONE=$(xcrun simctl list devices available | grep -E '^ +iPhone' | head -1 | grep -oE '[0-9A-F-]{36}')
           xcodebuild -project Stash.xcodeproj -scheme Stash -configuration Debug -destination "id=$PHONE" -derivedDataPath build \
-            ARCHS=arm64 CODE_SIGN_IDENTITY=- -parallel-testing-enabled NO -only-testing:StashTests/AccountsTests test-without-building | grep -E "error:|Test Case|Executed|TEST|crash" | tail -60
+            ARCHS=arm64 CODE_SIGN_IDENTITY=- -parallel-testing-enabled NO -test-iterations 3 test-without-building | grep -E "swift:[0-9]+: error:|Test Case.*(passed|failed)|Executed|TEST|crash" | cut -c1-400 | tail -400
       - name: Screenshots
         if: false
         run: bash scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/Stash.app shots

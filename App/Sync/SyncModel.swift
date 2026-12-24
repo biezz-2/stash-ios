@@ -127,6 +127,7 @@ final class SyncModel {
             var reports: [(Service, SyncReport)] = [], stopped = false, failure: String?
             do {
                 for (n, (service, client)) in services.enumerated() {
+                    guard await accounts.isReady(service) else { continue }
                     let step: @Sendable (Syncer.Progress) async -> Void = { [weak self] p in await self?.show(p, service: n, of: services.count) }
                     let report = onlyPicked ? try await syncer.readNew(client, named: service.rawValue, progress: step)
                         : try await syncer.sync(client, named: service.rawValue, progress: step)

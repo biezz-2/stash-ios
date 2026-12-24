@@ -60,7 +60,13 @@ final class Accounts {
     /// A service, signed in with a secret. Throws when it can't be one of that service's.
     typealias Make = @Sendable (Service, String) throws -> any MusicService
 
-    private struct SignIn: Codable, Equatable { var secret: String; var profile: AccountProfile; var expired = false }
+    private struct SignIn: Codable, Equatable {
+        var secret: String
+        var profile: AccountProfile
+        var expired = false
+        /// The account that was connected before, for as long as it isn't known whose this sign-in is.
+        var before: AccountProfile?
+    }
 
     private(set) var states: [Service: State] = [:]
     /// Why the last sign-in or sign-out didn't work, for an alert.
@@ -112,11 +118,9 @@ final class Accounts {
                 // Spotify took the sign-in and only couldn't say whose it is: it is kept, as on Android, and `check` asks again.
                 guard await client.isSignedIn else { throw error }
             }
-            if let old = signIns[service]?.profile, !old.id.isEmpty, !who.id.isEmpty, !old.isSameAccount(as: who) {
-                problem = Problem(title: "That's a different account", message: "Stash is connected to \(service.name) as \(old.name), but you signed in as \(who.name). Nothing was changed. To switch, disconnect \(old.name) first.")
-                return
-            }
-            try keep(SignIn(secret: secret, profile: who), for: service)
+            let old = signIns[service].map { $0.before ?? $0.profile }
+            if isAnother(who, than: old, service) { return }
+            try keep(SignIn(secret: secret, profile: who, before: who.name.isEmpty ? old : nil), for: service)
             clients[service] = client
             Journal.shared.note("accounts", "\(service.name) connected\(who.name.isEmpty ? ", without a name" : "")")
         } catch {
@@ -136,9 +140,17 @@ final class Accounts {
         show(service)
     }
 
+    /// Whether [who] is another account than [old], as far as both are known. Says so then.
+    private func isAnother(_ who: AccountProfile, than old: AccountProfile?, _ service: Service) -> Bool {
+        guard let old, !old.id.isEmpty, !who.id.isEmpty, !old.isSameAccount(as: who) else { return false }
+        Journal.shared.note("accounts", "\(service.name): that was another account's sign-in")
+        problem = Problem(title: "That's a different account", message: "Stash is connected to \(service.name) as \(old.name), but you signed in as \(who.name). Nothing was changed. To switch, disconnect \(old.name) first.")
+        return true
+    }
+
     /// Asks each connected service whether the sign-in still works. Only a clear no makes it expired: being offline doesn't.
-    func check() async {
-        for service in Service.allCases {
+    func check(_ services: [Service] = Service.allCases) async {
+        for service in services {
             guard let asked = signIns[service], !asked.expired, state(service) != .connecting else { continue }
             var signIn = asked
             do {
@@ -146,10 +158,12 @@ final class Accounts {
                 let who = try await client.profile()
                 // Only a name that was missing is new.
                 guard signIn.profile.name.isEmpty else { continue }
-                signIn.profile = who
+                signIn = SignIn(secret: asked.secret, profile: who)
             } catch ServiceProblem.signedOut { signIn.expired = true } catch { continue }
             // Unless it was disconnected or signed in again meanwhile.
             guard signIns[service] == asked, state(service) != .connecting else { continue }
+            // Turned away now, as it would have been when it was made: the account that was here still needs a sign-in of its own.
+            if let old = asked.before, isAnother(signIn.profile, than: old, service) { signIn = SignIn(secret: "", profile: old, expired: true) }
             if signIn.expired {
                 Journal.shared.note("accounts", "\(service.name): the sign-in no longer works")
                 clients[service] = nil
@@ -157,6 +171,14 @@ final class Accounts {
             try? keep(signIn, for: service)
             show(service)
         }
+    }
+
+    /// Asks whose a sign-in is before a sync uses it, where that isn't known yet: another account's sync would take this one's playlists
+    /// away. False when it can't be used.
+    func isReady(_ service: Service) async -> Bool {
+        guard signIns[service]?.before != nil else { return true }
+        await check([service])
+        return client(service) != nil
     }
 
     /// The service, signed in: the same one each time. Nil when it isn't connected, or its sign-in no longer works.
