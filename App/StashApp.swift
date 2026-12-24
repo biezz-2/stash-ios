@@ -65,7 +65,8 @@ struct StashApp: App {
             search.read()
             player.restore()
         }
-        AutoSync.register(sync, downloads, openAgain: openAgain)
+        sync.openAgain = openAgain
+        AutoSync.register(sync, downloads)
     }
 
     var body: some Scene {
