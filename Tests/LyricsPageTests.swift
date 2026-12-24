@@ -195,15 +195,26 @@ final class LyricsPageTests: XCTestCase {
         defer { window.isHidden = true }
         func list(in view: UIView) -> UIScrollView? { view as? UIScrollView ?? view.subviews.lazy.compactMap { list(in: $0) }.first }
         func top() -> Double { list(in: window).map { Double($0.contentOffset.y + $0.adjustedContentInset.top) } ?? -1 }
-        try await wait(for: "the list at the tenth line") { top() > 100 }
-        let tenth = top()
-        player.seek(to: 20.5)
-        try await wait(for: "the list at the twentieth") { abs(top() - 2 * tenth) < 2 }
-        player.seek(to: 0.2)
-        try await wait(for: "the list at its start") { abs(top()) < 2 }
+        /// Where the list has come to rest, and where it was on its way.
+        func rest() async throws -> (at: Double, way: [Double]) {
+            var way = [top()], still = 0
+            for _ in 0..<300 where still < 25 {
+                try await Task.sleep(for: .milliseconds(20))
+                let now = top()
+                if abs(now - way[way.count - 1]) < 0.5 { still += 1 } else { way.append(now); still = 0 }
+            }
+            return (way[way.count - 1], way)
+        }
+        try await wait(for: "the list to leave its start") { top() > 20 }
+        let (tenth, way) = try await rest()
         // Every line is as high as the next, and the live one stands under the same anchor.
         let each = tenth / 10
-        XCTAssertTrue((30...60).contains(each), "\(each) points a line")
+        XCTAssertTrue((30...60).contains(each), "\(each) points a line: the list went \(way)")
+        XCTAssertLessThan(way.count, 3, "it opens at the line, and doesn't run there: \(way)")
+        player.seek(to: 20.5)
+        try await wait(for: "the list at the twentieth, from \(way)") { abs(top() - 20 * each) < 2 }
+        player.seek(to: 0.2)
+        try await wait(for: "the list at its start") { abs(top()) < 2 }
         player.seek(to: 39.5)
         try await wait(for: "the last line, which gets up there too") { abs(top() - 39 * each) < 2 }
         // While it plays, the list moves by itself.
