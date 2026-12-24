@@ -68,25 +68,25 @@ final class SpotifyLibraryTests: XCTestCase {
     private static func odd(_ wrapper: String, type: String) -> String { odd(wrapper, "{\"__typename\":\"\(type)\"}") }
 
     func testWhatSpotifyNoLongerHasDoesntMakeAPlaylistIncomplete() async throws {
-        let gone = [Self.odd("TrackResponseWrapper", type: "NotFound"), Self.odd("TrackResponseWrapper", type: "RestrictedContent"),
-                    Self.odd("EpisodeOrChapterResponseWrapper", type: "Chapter"), Self.odd("PodcastOrAudiobookResponseWrapper", type: "Audiobook"),
-                    Self.odd("LocalTrackResponseWrapper", type: "LocalTrack")]
-        var (client, _) = spotify { _, _ in Self.playlist([Self.item(1)] + gone + [Self.item(2)], total: 7) }
+        let gone = [Self.odd("TrackResponseWrapper", type: "NotFound"), Self.odd("LocalTrackResponseWrapper", type: "LocalTrack"),
+                    Self.odd("EpisodeOrChapterResponseWrapper", type: "Chapter"), Self.odd("PodcastOrAudiobookResponseWrapper", type: "Audiobook")]
+        var (client, _) = spotify { _, _ in Self.playlist([Self.item(1)] + gone + [Self.item(2)], total: 6) }
         var read = try await client.tracks(of: "p")
         XCTAssertEqual(read.items.map(\.id), ["t1", "t2"])
         XCTAssertTrue(read.isComplete)
         XCTAssertEqual(read.revision, "r1")
-        (client, _) = spotify { _, _ in Self.playlist(gone, total: 5) }
+        (client, _) = spotify { _, _ in Self.playlist(gone, total: 4) }
         read = try await client.tracks(of: "p")
         XCTAssertTrue(read.items.isEmpty && read.isComplete, "nothing left that Stash could keep")
         // Too few of them is still too few.
-        (client, _) = spotify { _, _ in Self.playlist([Self.item(1)] + gone, total: 7) }
+        (client, _) = spotify { _, _ in Self.playlist([Self.item(1)] + gone, total: 6) }
         read = try await client.tracks(of: "p")
         XCTAssertFalse(read.isComplete)
     }
 
-    func testWhatSpotifyCouldntLookUpIsReadAgainAndEmptiesNothing() async throws {
-        let blanks = [Self.odd("TrackResponseWrapper", type: "GenericError"), Self.odd("TrackResponseWrapper", "null"), "{\"itemV2\":null}", "{\"itemV2\":{}}", "null",
+    func testWhatMayBeASongNextTimeIsReadAgainAndEmptiesNothing() async throws {
+        let blanks = [Self.odd("TrackResponseWrapper", type: "GenericError"), Self.odd("TrackResponseWrapper", type: "RestrictedContent"),
+                      Self.odd("TrackResponseWrapper", "null"), "{\"itemV2\":null}", "{\"itemV2\":{}}", "null",
                       "{\"itemV2\":{\"__typename\":\"UnknownType\",\"uri\":\"spotify:clip:x\"}}"]
         for blank in blanks {
             // On the second page, as the revision comes with the first.

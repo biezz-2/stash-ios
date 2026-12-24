@@ -118,7 +118,7 @@ extension SpotifyClient {
         var revision: String?
         /// Holds something that should have been readable and wasn't.
         var isDamaged = false
-        /// Holds something Spotify couldn't look up this time.
+        /// Holds something Spotify didn't give this time.
         var isUnsure = false
     }
 
@@ -144,8 +144,8 @@ extension SpotifyClient {
             offset += size
         }
         if let total { if raw < total { result.isComplete = false } } else if raw == 0 { result.isComplete = false }
-        // What Spotify couldn't look up may be a song again next time: no revision, so the list is read again then. And it is no
-        // proof that a list is empty.
+        // What Spotify didn't give may be a song again next time: no revision, so the list is read again then. And it is no proof
+        // that a list is empty.
         if isUnsure {
             result.revision = nil
             if result.items.isEmpty { result.isComplete = false }
@@ -244,11 +244,10 @@ extension SpotifyClient {
         return page
     }
 
-    /// What Spotify's own player leaves out of a list too: what isn't a song, and what it sends for a song it no longer has or doesn't
-    /// show in this country.
+    /// What Spotify's own player leaves out of a list too: what isn't a song, and what it sends for a song it no longer has.
     private static let notSongs: Set<String> = [
         "LocalTrackResponseWrapper", "EpisodeOrChapterResponseWrapper", "PodcastOrAudiobookResponseWrapper", "LocalTrack", "Episode",
-        "Chapter", "Podcast", "Audiobook", "NotFound", "RestrictedContent",
+        "Chapter", "Podcast", "Audiobook", "NotFound",
     ]
 
     /// Files an item that isn't a song Stash can read. Only one in a shape Stash doesn't know makes the page damaged.
@@ -256,8 +255,9 @@ extension SpotifyClient {
         let data = entry?["data"], type = data?["__typename"]?.text
         if let uri, uri.hasPrefix("spotify:local:") || uri.hasPrefix("spotify:episode:") { return }
         if [type, entry?["__typename"]?.text].contains(where: { $0.map(notSongs.contains) ?? false }) { return }
-        // A failed look-up, or nothing at all where the song should be.
-        if type == "GenericError" || (entry != nil && [nil, .null, .object([:])].contains(data)) { page.isUnsure = true } else { page.isDamaged = true }
+        // A failed look-up, a song Spotify doesn't show here and now, or nothing at all where the song should be.
+        let isMissing = entry != nil && [nil, .null, .object([:])].contains(data)
+        if isMissing || ["GenericError", "RestrictedContent"].contains(type) { page.isUnsure = true } else { page.isDamaged = true }
     }
 
     private static func track(_ data: JSON?, uri: String?) -> RemoteTrack? {
