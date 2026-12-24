@@ -1,8 +1,9 @@
 import StashKit
+import SwiftUI
 import XCTest
 @testable import Stash
 
-private final class MemoryStore: SignInStore {
+final class MemoryStore: SignInStore {
     var saved: [String: Data] = [:]
     var broken = false
     func read(_ name: String) throws -> Data? { if broken { throw Keychain.Failure(status: errSecInteractionNotAllowed) }; return saved[name] }
@@ -26,7 +27,7 @@ private actor PretendAccount: MusicService {
         let name = isSignedIn ? String(secret.dropFirst(4)) : secret
         return AccountProfile(id: name.lowercased(), name: name)
     }
-    func playlists() -> Remote<RemotePlaylist> { Remote([], isComplete: true) }
+    func playlists() -> Remote<RemotePlaylist> { Remote([RemotePlaylist(id: secret, name: secret)], isComplete: true) }
     func mixes() -> Remote<RemotePlaylist> { Remote([], isComplete: true) }
     func likedSongs() -> Remote<RemoteTrack> { Remote([], isComplete: true) }
     func tracks(of playlist: String) -> Remote<RemoteTrack> { Remote([], isComplete: true) }
@@ -159,6 +160,54 @@ final class AccountsTests: XCTestCase {
         await a.connect(.spotify, with: "Someone")
         XCTAssertEqual(a.state(.spotify), .connected(profile("Rawn")))
         XCTAssertNotNil(a.problem)
+    }
+
+    /// Whose the new sign-in is can only be asked later: the account that was here isn't replaced for that.
+    func testAnotherAccountIsFoundOutOnceItsNameIsRead() async throws {
+        let a = accounts(), defaults = try XCTUnwrap(UserDefaults(suiteName: "accounts-tests")), folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defaults.removePersistentDomain(forName: "accounts-tests")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let sync = SyncModel(folder: folder, accounts: a, defaults: defaults)
+        await a.connect(.spotify, with: "Rawn")
+        sync.start()
+        await sync.finish()
+        XCTAssertEqual(sync.playlists.map(\.ref), ["liked", "Rawn"])
+
+        await a.connect(.spotify, with: "shy Someone")
+        XCTAssertEqual(a.state(.spotify), .connected(AccountProfile(id: "", name: "")))
+        XCTAssertNil(a.problem)
+        // A sync finds it out before it asks for anything.
+        sync.start()
+        await sync.finish()
+        XCTAssertEqual(sync.playlists.map(\.ref), ["liked", "Rawn"])
+        XCTAssertEqual(a.state(.spotify), .expired(profile("Rawn")))
+        XCTAssertTrue(a.problem?.message.contains("Someone") == true)
+        XCTAssertNil(a.client(.spotify))
+        XCTAssertFalse(String(decoding: try XCTUnwrap(store.saved["spotify"]), as: UTF8.self).contains("Someone"), "nothing of theirs is kept")
+
+        // Also after a restart, and also when it is the same account after all.
+        a.problem = nil
+        await a.connect(.spotify, with: "shy Someone")
+        let b = accounts()
+        await b.check()
+        await b.check()
+        XCTAssertEqual(b.state(.spotify), .expired(profile("Rawn")))
+        await b.connect(.spotify, with: "shy Rawn")
+        await b.check()
+        XCTAssertEqual(b.state(.spotify), .connected(profile("Rawn")))
+    }
+
+    /// A sync can find out what is wrong with a sign-in: that is said when the page that shows the accounts is opened.
+    func testWhatWentWrongBeforeIsSaidOnThePage() async throws {
+        let a = accounts(), scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        await a.connect(.spotify, with: "dead")
+        let title = try XCTUnwrap(a.problem?.title), window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: AccountsPage().stashTheme().environment(a))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func said() -> String? { (window.rootViewController?.presentedViewController as? UIAlertController)?.title }
+        for _ in 0..<200 where said() == nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(said(), title)
     }
 
     func testAFreshInstallStartsSignedOut() async {
