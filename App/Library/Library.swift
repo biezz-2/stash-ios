@@ -24,6 +24,12 @@ final class Library {
         let opened = Result {
             try files.create()
             let store = try LibraryStore(path: folder.appending(path: "library.db").path(percentEncoded: false))
+            // The iPhone's backup has the list of songs, but not what was downloaded: on a phone restored from it those songs wait for
+            // their download again.
+            if let downloaded = try? store.downloadedFiles(), let here = try? files.musicHere() {
+                try? store.wantAgain(downloaded.subtracting(here))
+                files.leaveOutOfBackup(downloaded.intersection(here))
+            }
             return (store, try store.tracks())
         }
         store = try? opened.get().0

@@ -44,6 +44,21 @@ struct MusicFiles: Sendable {
 
     func music(_ name: String) -> URL { root.appending(path: "Music").appending(path: name) }
     func cover(_ name: String) -> URL { root.appending(path: "Covers").appending(path: name) }
+    func musicHere() throws -> Set<String> { Set(try FileManager.default.contentsOfDirectory(atPath: root.appending(path: "Music").path(percentEncoded: false))) }
+
+    /// Downloaded songs would fill the listener's iCloud, or their computer, and can come in again. New ones are marked as they come in
+    /// (`keep`); this is for those from before.
+    func leaveOutOfBackup(_ names: Set<String>) {
+        Task.detached(priority: .utility) { for name in names { Self.leaveOutOfBackup(music(name)) } }
+    }
+
+    private static func leaveOutOfBackup(_ file: URL) {
+        var file = file, values = URLResourceValues()
+        guard (try? file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) != true else { return }
+        values.isExcludedFromBackup = true
+        try? file.setResourceValues(values)
+    }
+
     func deleteMusic(_ name: String) { try? FileManager.default.removeItem(at: music(name)) }
     func deleteCover(_ name: String) { try? FileManager.default.removeItem(at: cover(name)) }
 
@@ -91,6 +106,7 @@ struct MusicFiles: Sendable {
             let seconds = Double(audio.length) / audio.processingFormat.sampleRate
             guard seconds > 1 else { throw CocoaError(.fileReadCorruptFile) }
             if listed >= 60_000, seconds < 35 { throw OnlyASample() }
+            Self.leaveOutOfBackup(file)
             return Track(title: song.title, artist: song.artists.joined(separator: ", "), album: song.album, durationMs: Int(seconds * 1000), fileName: name,
                          artName: try cover.map(keepCover), format: Self.format(audio))
         } catch {
