@@ -43,8 +43,8 @@ final class SyncModelTests: XCTestCase {
     }
 
     private func model(wifi: Bool = true) -> SyncModel {
-        let accounts = Accounts(store: NoSignIns(), defaults: defaults) { _, _ in AccountProfile(id: "a", name: "A") }
         let service = service!
+        let accounts = Accounts(store: NoSignIns(), isFresh: false) { _, _ in service }
         return SyncModel(folder: folder, accounts: accounts, defaults: defaults, client: { $0 == .spotify ? service : nil }, isOnWifi: { wifi })
     }
 

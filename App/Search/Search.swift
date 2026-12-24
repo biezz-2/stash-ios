@@ -41,6 +41,9 @@ final class Search {
         recents = defaults.stringArray(forKey: Self.recentsKey) ?? []
     }
 
+    /// Reads what was searched for again: see `StashApp.openAgain`.
+    func read() { recents = defaults.stringArray(forKey: Self.recentsKey) ?? [] }
+
     private var asked: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Each keystroke starts the wait again; an emptied field goes back to the start.

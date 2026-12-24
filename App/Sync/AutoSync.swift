@@ -15,7 +15,8 @@ enum AutoSync {
             MainActor.assumeIsolated {
                 Journal.shared.note("sync", "iOS woke Stash for it")
                 let work = Task {
-                    plan(sync.schedule)
+                    sync.openAgain()
+                    sync.plan()
                     await sync.catchUp()
                     await sync.finish()
                     // Whatever iOS's time allows; the rest waits for the next time.

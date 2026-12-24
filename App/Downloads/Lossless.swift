@@ -22,10 +22,9 @@ extension Lossless {
               let key = info["StashConfigKey"] as? String, !key.isEmpty else { return nil }
         // In the Keychain, which outlives the app: taking Stash off the phone and putting it back gives no new allowance.
         let store = Keychain(service: "app.stashfm.ios.stash")
-        let install = store.read("install").map { String(decoding: $0, as: UTF8.self) } ?? StashTidal.newInstall()
-        try? store.save(Data(install.utf8), as: "install")
+        let new = StashTidal.newInstall(), install: @Sendable () -> String = { Self.install(in: store, new: new) }
         let version = info["CFBundleShortVersionString"] as? String ?? "0"
-        let tools = StashTidal.Tools(send: send, verify: verify, kept: { store.read("config") }, keep: { data in _ = try? store.save(data, as: "config") })
+        let tools = StashTidal.Tools(send: send, verify: verify, kept: { try? store.read("config") }, keep: { data in _ = try? store.save(data, as: "config") })
         let tidal = StashTidal(config: address, key: key, install: install, agent: "Stash/\(version) (iPhone)", tools: tools)
         return Lossless(find: { try await tidal.find($0) }, sound: { try await tidal.sound(of: $0, $1) }, pieces: { url in
             let (data, response) = try await send(URLRequest(url: url, timeoutInterval: 20))
@@ -35,6 +34,16 @@ extension Lossless {
             if asking { _ = try? await tidal.askAllowance() }
             return await tidal.allowance
         })
+    }
+
+    /// This install's id: the one in [store], or [new] where there is none. One that can't be read yet, as before the first unlock after a
+    /// restart of the phone, isn't written over: it is read again the next time it is needed.
+    static func install(in store: SignInStore, new: String) -> String {
+        do {
+            if let kept = try store.read("install") { return String(decoding: kept, as: UTF8.self) }
+            try store.save(Data(new.utf8), as: "install")
+        } catch {}
+        return new
     }
 
     /// Whether [signature] is the key's own over [bytes] (ECDSA, P-256, SHA-256).
@@ -57,10 +66,17 @@ final class DownloadSettings {
     init(source: Lossless?, defaults: UserDefaults = .standard) {
         self.source = source
         self.defaults = defaults
+        choice = Self.kept(in: defaults)
+    }
+
+    /// Reads the choices again: see `StashApp.openAgain`.
+    func read() { choice = Self.kept(in: defaults) }
+
+    private static func kept(in defaults: UserDefaults) -> DownloadChoice {
         var choice = DownloadChoice()
         if let quality = defaults.string(forKey: "downloadQuality").flatMap(DownloadChoice.Quality.init) { choice.quality = quality }
-        for (key, part) in Self.switches where defaults.object(forKey: key) != nil { choice[keyPath: part] = defaults.bool(forKey: key) }
-        self.choice = choice
+        for (key, part) in switches where defaults.object(forKey: key) != nil { choice[keyPath: part] = defaults.bool(forKey: key) }
+        return choice
     }
 
     private static let switches: [(String, WritableKeyPath<DownloadChoice, Bool>)] =

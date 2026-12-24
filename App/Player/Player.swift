@@ -47,8 +47,8 @@ final class Player {
     private var positionFile: URL { library.folder.appending(path: "position.json") }
 
     /// The last queue, on its song and place, paused.
-    private func restore() {
-        guard let data = try? Data(contentsOf: queueFile), let saved = try? JSONDecoder().decode(SavedQueue.self, from: data),
+    func restore() {
+        guard current == nil, let data = try? Data(contentsOf: queueFile), let saved = try? JSONDecoder().decode(SavedQueue.self, from: data),
               let (found, keptSong) = PlayQueue.restored(saved, from: library.tracks) else { return }
         queue = found
         keptQueue = saved
