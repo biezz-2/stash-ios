@@ -124,7 +124,7 @@ enum DebugLaunch {
         guard UserDefaults.standard.bool(forKey: "accounts") else { return nil }
         struct Pretend: SignInStore {
             func read(_ name: String) -> Data? {
-                Data(#"{"secret":"x","profile":{"id":"demo","name":"\#(UserDefaults.standard.bool(forKey: "nameless") ? "" : "Demo")"},"expired":\#(name == "youtubeMusic" && !UserDefaults.standard.bool(forKey: "connected"))}"#.utf8)
+                Data(#"{"secret":"x","profile":{"id":"demo","name":"Demo"},"expired":\#(name == "youtubeMusic" && !UserDefaults.standard.bool(forKey: "connected"))}"#.utf8)
             }
             func save(_ data: Data, as name: String) {}
             func remove(_ name: String) {}

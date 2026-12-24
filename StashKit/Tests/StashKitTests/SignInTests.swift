@@ -147,6 +147,7 @@ final class SignInTests: XCTestCase {
 
     func testAClientKeptForLongGetsOverTrouble() async throws {
         // The page that says the version couldn't be read once, and Spotify refuses the old version that stands in for it.
+        let clock = Clock(Self.time)
         let web = spotify { r, before in
             switch r.url!.path {
             case "" where r.httpMethod == "GET" && before == 0: (503, "", [:])
@@ -154,12 +155,27 @@ final class SignInTests: XCTestCase {
             default: nil
             }
         }
-        let c = client(web)
+        let c = SpotifyClient(cookie: "c", send: web.send, now: { clock.now })
         let found = await problem { try await c.profile() }
         XCTAssertEqual(found, .refused(400))
+        clock.now += 61
         let who = try await c.profile()
         XCTAssertEqual(who.name, "Rawn")
         XCTAssertEqual(web.requests(to: "/api/token").count, 1)
+    }
+
+    /// Twenty playlists that Spotify refuses must not mean twenty times its web page.
+    func testTheVersionIsReadAgainAtMostOnceAMinute() async {
+        for (path, status, after) in [("/pathfinder/v1/query", 400, 2), ("/pathfinder/v1/query", 401, 2), ("/v1/clienttoken", 400, 2), ("/v1/clienttoken", 503, 1)] {
+            let clock = Clock(Self.time), web = spotify { r, _ in r.url!.path == path ? (status, "", [:]) : nil }
+            let c = SpotifyClient(cookie: "c", send: web.send, now: { clock.now })
+            func pages() -> Int { web.requests.filter { $0.url!.path.isEmpty && $0.httpMethod == "GET" }.count }
+            for _ in 0..<20 { _ = await problem { try await c.profile() } }
+            XCTAssertEqual(pages(), 1, "\(path) \(status)")
+            clock.now += 61
+            for _ in 0..<20 { _ = await problem { try await c.profile() } }
+            XCTAssertEqual(pages(), after, "\(path) \(status), a minute later")
+        }
     }
 
     func testAStaleHashIsReadFromTheLivePlayer() async throws {

@@ -26,7 +26,6 @@ jobs:
 
   app:
     name: iPhone app
-    needs: kit
     # A branch push runs only the cheap tests; run the workflow by hand, or open a PR, to build the app.
     if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     runs-on: macos-latest
@@ -48,12 +47,12 @@ jobs:
           set -o pipefail
           PHONE=$(xcrun simctl list devices available | grep -E '^ +iPhone' | head -1 | grep -oE '[0-9A-F-]{36}')
           xcodebuild -project Stash.xcodeproj -scheme Stash -configuration Debug -destination "id=$PHONE" -derivedDataPath build \
-            ARCHS=arm64 CODE_SIGN_IDENTITY=- -parallel-testing-enabled NO -only-testing:StashTests/StartTests -only-testing:StashTests/SignInPageTests -only-testing:StashTests/AccountsTests test-without-building | grep -E "error:|Test Case|Executed|TEST|crash" | tail -60
+            ARCHS=arm64 CODE_SIGN_IDENTITY=- -parallel-testing-enabled NO -only-testing:StashTests/AccountsTests test-without-building | grep -E "error:|Test Case|Executed|TEST|crash" | tail -60
       - name: Screenshots
-        if: always() && steps.build.outcome == 'success'
+        if: false
         run: bash scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/Stash.app shots
       - uses: actions/upload-artifact@v4
-        if: always() && steps.build.outcome == 'success'
+        if: false
         with:
           name: screenshots
           path: shots

@@ -103,7 +103,8 @@ public actor StashTidal {
     }
 
     private let address: URL
-    private let key, install, agent: String
+    private let key, agent: String
+    private let install: @Sendable () -> String
     private let tools: Tools
 
     private var config: StashConfig?
@@ -117,8 +118,9 @@ public actor StashTidal {
     private var told: Allowance?
 
     /// [config] and [key]: where the signed config is and the public key that checks it, as the build was given them. [install]: this
-    /// install's own id (see `newInstall`). [agent]: how Stash names itself to its own servers, "Stash/0.1.0 (iPhone)".
-    public init(config: URL, key: String, install: String, agent: String, tools: Tools) {
+    /// install's own id (see `newInstall`), read each time it is needed: it may not be readable at first. [agent]: how Stash names itself to
+    /// its own servers, "Stash/0.1.0 (iPhone)".
+    public init(config: URL, key: String, install: @escaping @Sendable () -> String, agent: String, tools: Tools) {
         address = config; self.key = key; self.install = install; self.agent = agent; self.tools = tools
     }
 
@@ -222,7 +224,7 @@ public actor StashTidal {
             r.setValue(agent, forHTTPHeaderField: "User-Agent")
             r.setValue("application/json", forHTTPHeaderField: "Accept")
             if let what, let relayKey = config?.relayKey {
-                let ts = Int(tools.now().timeIntervalSince1970) + ahead
+                let ts = Int(tools.now().timeIntervalSince1970) + ahead, install = self.install()
                 let signature = SHA256.hmac(key: Array(relayKey.utf8), Array("\(install):\(what):\(ts)".utf8)).map { String(format: "%02x", $0) }.joined()
                 for (name, value) in ["X-Stash-Install": install, "X-Stash-Ts": String(ts), "X-Stash-Auth": signature] { r.setValue(value, forHTTPHeaderField: name) }
             }
