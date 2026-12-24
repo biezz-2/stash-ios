@@ -45,6 +45,14 @@ public struct SoundPlan: Codable, Equatable, Sendable {
     public var seconds: Double { Double(samples) / Double(sampleRate) }
     public var isLossless: Bool { if case .flac = kind { true } else { false } }
 
+    /// What Apple's decoder is told about AAC: the few bytes of its config, wrapped as an MP4 file wraps them (an ES descriptor).
+    public var cookie: [UInt8]? {
+        guard case .aac(let config) = kind else { return nil }
+        func wrapped(_ tag: UInt8, _ body: [UInt8]) -> [UInt8] { [tag, 0x80, 0x80, 0x80, UInt8(body.count)] + body }
+        let decoder = wrapped(4, [0x40, 0x15] + [UInt8](repeating: 0, count: 11) + wrapped(5, config))
+        return wrapped(3, [0, 0, 0] + decoder)
+    }
+
     /// The part that has [sample].
     func part(at sample: Int) -> Int { max(0, (parts.lastIndex { $0.first <= sample }) ?? 0) }
 }
@@ -52,7 +60,7 @@ public struct SoundPlan: Codable, Equatable, Sendable {
 /// Sound that streams in a way Stash can't read, in words. Another source is asked then.
 public struct UnknownSound: Error, Equatable, Sendable {
     public let why: String
-    init(_ why: String) { self.why = why }
+    public init(_ why: String) { self.why = why }
 }
 
 extension SoundPlan {

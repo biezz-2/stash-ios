@@ -28,8 +28,10 @@ public struct FoundSound: Equatable, Sendable {
     public var about: SoundAbout
     /// How the song is known in the cache: another quality of it is another sound.
     public var key: String
+    /// The best that was asked for before this was found (`SongCache.rank`): as long as no better is wanted, there is no need to look again.
+    public var settles: Int
 
-    public init(place: Place, about: SoundAbout, key: String) { self.place = place; self.about = about; self.key = key }
+    public init(place: Place, about: SoundAbout, key: String, settles: Int = 0) { self.place = place; self.about = about; self.key = key; self.settles = settles }
 }
 
 /// Some of a song's sound, ready for the player.
@@ -50,8 +52,8 @@ public struct SoundChunk: Sendable {
 /// A song's sound as it streams: fetches the parts it needs a little ahead, and gives them in the order they play. It goes on through
 /// short breaks in the network, and through addresses that stop working.
 public actor SoundStream {
-    /// Finds the sound, or finds it again.
-    public typealias Find = @Sendable () async throws -> FoundSound
+    /// Finds the sound; [again]: what was found before no longer works.
+    public typealias Find = @Sendable (_ again: Bool) async throws -> FoundSound
 
     private let find: Find
     private let send: Send
@@ -82,6 +84,7 @@ public actor SoundStream {
     /// Packets of the part that is being read, and the next of them.
     private var packets: (bytes: [UInt8], ranges: [Range<Int>], next: Int)?
     private var decoder: FlacDecoder?
+    private var isClosed = false
 
     /// [kept]: a song of the cache that needs nobody asked where it is, unless a part is missing.
     public init(find: @escaping Find, send: @escaping Send, cache: SongCache? = nil, kept: String? = nil, retryAfter: [Double] = [0.5, 1.5, 4], ahead: Double = 90) {
@@ -93,6 +96,7 @@ public actor SoundStream {
     /// Finds the sound and reads what it is.
     @discardableResult
     public func open() async throws -> SoundPlan {
+        if isClosed { throw CancellationError() }
         if let plan { return plan }
         if let key, let kept = await cache?.sound(key) {
             await cache?.hold(key)
@@ -100,8 +104,12 @@ public actor SoundStream {
         }
         let found = try await self.found()
         if key != nil, key != found.key { key = nil }
-        if let kept = await cache?.sound(found.key) {
+        if var kept = await cache?.sound(found.key) {
             key = found.key
+            if found.settles > kept.settles {
+                kept.settles = found.settles
+                await cache?.keep(kept, as: found.key)
+            }
             await cache?.hold(found.key)
             return use(kept)
         }
@@ -120,7 +128,8 @@ public actor SoundStream {
             plan = try await SoundPlan(length: length) { [UInt8](try await self.fetch(url, $0)) }
         }
         guard plan.samples > 0 else { throw UnknownSound("no sound") }
-        let kept = SongCache.Kept(plan: plan, about: found.about)
+        if isClosed { throw CancellationError() }
+        let kept = SongCache.Kept(plan: plan, about: found.about, settles: found.settles)
         key = found.key
         await cache?.keep(kept, as: found.key)
         await cache?.hold(found.key)
@@ -135,8 +144,10 @@ public actor SoundStream {
         return kept.plan
     }
 
-    /// Ends the fetching. What is here stays in the cache.
+    /// Ends the fetching, for good. What is here stays in the cache.
     public func close() async {
+        isClosed = true
+        finding?.cancel()
         for load in loads.values { load.cancel() }
         (loads, running, here) = ([:], [], [])
         if let key, plan != nil { await cache?.letGo(key) }
@@ -321,7 +332,8 @@ public actor SoundStream {
         fetchAhead(from: n + 1, plan)
         guard let load = loads[n] else { throw CancellationError() }
         defer { loads[n] = nil }
-        return try await load.value
+        // Whoever stops waiting for it wants another place, or another song.
+        return try await withTaskCancellationHandler { try await load.value } onCancel: { load.cancel() }
     }
 
     private func fetchAhead(from first: Int, _ plan: SoundPlan) {
@@ -390,7 +402,8 @@ public actor SoundStream {
         if let found { return found }
         if finding == nil {
             searches += 1
-            finding = Task { try await self.find() }
+            let again = searches > 1
+            finding = Task { try await self.find(again) }
         }
         defer { finding = nil }
         guard let asked = finding else { throw CancellationError() }

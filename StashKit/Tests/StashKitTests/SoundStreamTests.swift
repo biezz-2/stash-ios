@@ -48,7 +48,7 @@ final class SoundStreamTests: XCTestCase {
     private func fixture(_ name: String) throws -> Data { try Data(contentsOf: XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("Fixtures/" + name)) }
 
     private func stream(_ server: FileServer, _ path: String, cache: SongCache? = nil, length: Int? = nil, key: String = "k", codec: String = "FLAC") -> SoundStream {
-        SoundStream(find: { FoundSound(place: .file(URL(string: "https://s.invalid\(path)")!, length: length), about: SoundAbout(source: "tidal", codec: codec), key: key) },
+        SoundStream(find: { _ in FoundSound(place: .file(URL(string: "https://s.invalid\(path)")!, length: length), about: SoundAbout(source: "tidal", codec: codec), key: key) },
                     send: server.send, cache: cache, retryAfter: [0, 0])
     }
 
@@ -117,7 +117,7 @@ final class SoundStreamTests: XCTestCase {
         let sound = try plain(file)
         func url(_ path: String) -> URL { URL(string: "https://s.invalid" + path)! }
         let plan = DashPlan(first: url("/first"), pieces: (1...3).map { url("/\($0)") }, durationMs: nil, ticks: ticks, timescale: start.timescale), sendPieces = server.send
-        let song = SoundStream(find: { FoundSound(place: .pieces(plan), about: SoundAbout(source: "tidal", codec: "FLAC"), key: "k") }, send: sendPieces, retryAfter: [0])
+        let song = SoundStream(find: { _ in FoundSound(place: .pieces(plan), about: SoundAbout(source: "tidal", codec: "FLAC"), key: "k") }, send: sendPieces, retryAfter: [0])
         var read = try await all(song)
         XCTAssertEqual(read.samples, sound)
         try await song.seek(to: sound[0].count - 5000)
@@ -170,7 +170,7 @@ final class SoundStreamTests: XCTestCase {
     func testABreakInTheNetworkAndAnAddressThatStopsWorking() async throws {
         let file = try fixture("stream/frag.m4a"), server = FileServer(["/1": file, "/2": file]), searches = Counted()
         let send = server.send
-        let song = SoundStream(find: {
+        let song = SoundStream(find: { _ in
             FoundSound(place: .file(URL(string: "https://s.invalid/\(await searches.next())")!, length: file.count), about: SoundAbout(source: "youtube", codec: "AAC"), key: "k")
         }, send: send, retryAfter: [0, 0])
         try await song.open()
@@ -203,7 +203,7 @@ final class SoundStreamTests: XCTestCase {
         await first.close()
         server["/a"] = nil
         let count = server.requests.count
-        let again = SoundStream(find: { throw URLError(.notConnectedToInternet) }, send: server.send, cache: cache, kept: "k", retryAfter: [])
+        let again = SoundStream(find: { _ in throw URLError(.notConnectedToInternet) }, send: server.send, cache: cache, kept: "k", retryAfter: [])
         let read = try await all(again)
         XCTAssertEqual(read.packets, heard.packets)
         XCTAssertEqual(server.requests.count, count)
