@@ -30,6 +30,7 @@ shot dark-library-empty 4 -tab library
 shot dark-playlists-empty 4 -tab library -chip playlists
 shot dark-sync-first 4 -tab sync
 shot dark-sync-ready 4 -tab sync -accounts YES -connected YES -pretend waits
+shot dark-sync-arrival 5 -tab sync -accounts YES -connected YES -pretend waits -sheet arrival
 shot dark-home-connected 4 -tab home -accounts YES -connected YES -pretend waits
 shot dark-library-connected 4 -tab library -accounts YES -connected YES -pretend waits
 shot dark-sync-running 8 -tab sync -accounts YES -connected YES -pretend slow
