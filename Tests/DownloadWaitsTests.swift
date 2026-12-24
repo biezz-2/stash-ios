@@ -355,8 +355,8 @@ final class DownloadWaitsTests: XCTestCase {
     /// Nor when the others' files take longer than the wait: Stash is at work all that time.
     func testABusyTidalForOneSongIsNoticedWhileLongFilesComeIn() async throws {
         await pretend.fail(.find, "a", Array(repeating: TidalProblem.busy(seconds: 1), count: 100))
-        await pretend.set(takes: 8)
-        let downloads = downloads(fallback: false, patience: 6)
+        await pretend.set(takes: 7)
+        let downloads = downloads(fallback: false, patience: 4)
         downloads.pick(songs(["a"] + (1...12).map { "s\($0)" }))
         try await wait(for: "the song to be given up") { downloads.failedCount == 1 }
         XCTAssertLessThan(library.tracks.count, 12, "while the others still come in")
@@ -365,7 +365,8 @@ final class DownloadWaitsTests: XCTestCase {
     }
 
     func testWhatTidalGaveIsStillUsedWhileItIsOut() async throws {
-        await pretend.fail(.find, "c", [TidalProblem.busy(seconds: 600)])
+        // Asked for again after two seconds, when the others have their sound: one given later would mean that Tidal answers again.
+        await pretend.fail(.find, "c", [URLError(.cannotConnectToHost), TidalProblem.busy(seconds: 600)])
         await pretend.set(waits: true)
         let downloads = downloads()
         downloads.pick(songs(["a", "b", "c"]))
