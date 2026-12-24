@@ -9,13 +9,13 @@ import SwiftUI
 enum AutoSync {
     private static let id = "app.stashfm.ios.sync"
 
-    /// Must happen before the app has finished launching. [openAgain]: `StashApp.openAgain`.
-    static func register(_ sync: SyncModel, _ downloads: Downloads, openAgain: @escaping @MainActor () -> Void) {
+    /// Must happen before the app has finished launching.
+    static func register(_ sync: SyncModel, _ downloads: Downloads) {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
             MainActor.assumeIsolated {
-                openAgain()
                 Journal.shared.note("sync", "iOS woke Stash for it")
                 let work = Task {
+                    sync.openAgain()
                     sync.plan()
                     await sync.catchUp()
                     await sync.finish()

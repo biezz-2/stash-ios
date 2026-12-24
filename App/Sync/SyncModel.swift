@@ -66,6 +66,9 @@ final class SyncModel {
         Task { await load() }
     }
 
+    /// `StashApp.openAgain`, for when iOS wakes Stash for a sync.
+    @ObservationIgnored var openAgain: () -> Void = {}
+
     /// Asks iOS for the next Auto-sync. What was asked before stands while the schedule can't be read.
     func plan() { if syncer != nil { AutoSync.plan(schedule) } }
 
