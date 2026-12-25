@@ -112,10 +112,15 @@ jobs:
           done
           lipo -archs look/Payload/Stash.app/Stash
           cp Stash-unsigned.ipa Stash-iPhone-test.ipa && ls -l Stash-iPhone-test.ipa && shasum -a 256 Stash-iPhone-test.ipa
-      - uses: actions/upload-artifact@v4
+      # Says whether they answer, never what they are.
+      - name: Whether its Last.fm values work
+        if: inputs.phone
+        run: python3 scripts/ask_lastfm.py look/Payload/Stash.app/Info.plist
+      # As it is, not in a zip: what is downloaded goes straight onto a phone.
+      - uses: actions/upload-artifact@v7
         if: inputs.phone
         with:
-          name: Stash-iPhone-test
+          archive: false
           path: Stash-iPhone-test.ipa
           retention-days: 14
           if-no-files-found: error
